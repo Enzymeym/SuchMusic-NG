@@ -195,6 +195,66 @@ class AudioEngineManager {
     return ipcRenderer.invoke('audio-engine:set-volume', await this.ensureEngineId(), volume)
   }
 
+  // === 智能过渡（原生双槽交叉淡化） / 变速 / 时长 ===
+
+  async prepareNext(
+    filePath: string,
+    offsetMs = 0,
+    stretchRatio = 1,
+    pitchScale = 1,
+    stretchHeadSec = 10
+  ): Promise<{ success: boolean; trackInfo?: TrackInfo; error?: string }> {
+    return ipcRenderer.invoke(
+      'audio-engine:prepare-next',
+      await this.ensureEngineId(),
+      filePath,
+      offsetMs,
+      stretchRatio,
+      pitchScale,
+      stretchHeadSec
+    )
+  }
+
+  async beginCrossfade(
+    durationMs: number,
+    startDelayMs = 0,
+    equalPower = true,
+    bassSwap = true
+  ): Promise<{ success: boolean; error?: string }> {
+    return ipcRenderer.invoke(
+      'audio-engine:begin-crossfade',
+      await this.ensureEngineId(),
+      durationMs,
+      startDelayMs,
+      equalPower,
+      bassSwap
+    )
+  }
+
+  async cancelCrossfade(): Promise<{ success: boolean }> {
+    return ipcRenderer.invoke('audio-engine:cancel-crossfade', await this.ensureEngineId())
+  }
+
+  async setPlaybackRate(rate: number): Promise<{ success: boolean; error?: string }> {
+    return ipcRenderer.invoke('audio-engine:set-playback-rate', await this.ensureEngineId(), rate)
+  }
+
+  async getPlaybackRate(): Promise<number> {
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-playback-rate',
+      await this.ensureEngineId()
+    )
+    return result.rate ?? 1
+  }
+
+  async getDuration(): Promise<number> {
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-duration',
+      await this.ensureEngineId()
+    )
+    return result.durationMs ?? 0
+  }
+
   async getVolume(): Promise<number> {
     const result = await ipcRenderer.invoke('audio-engine:get-volume', await this.ensureEngineId())
     return result.volume ?? 1.0
@@ -205,12 +265,18 @@ class AudioEngineManager {
   }
 
   async getLoopMode(): Promise<LoopMode> {
-    const result = await ipcRenderer.invoke('audio-engine:get-loop-mode', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-loop-mode',
+      await this.ensureEngineId()
+    )
     return result.mode ?? 'none'
   }
 
   async getPosition(): Promise<number> {
-    const result = await ipcRenderer.invoke('audio-engine:get-position', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-position',
+      await this.ensureEngineId()
+    )
     return result.position ?? 0
   }
 
@@ -239,7 +305,10 @@ class AudioEngineManager {
   }
 
   async isEqEnabled(): Promise<boolean> {
-    const result = await ipcRenderer.invoke('audio-engine:is-eq-enabled', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:is-eq-enabled',
+      await this.ensureEngineId()
+    )
     return result.enabled ?? true
   }
 
@@ -265,7 +334,10 @@ class AudioEngineManager {
   }
 
   async getEqBands(): Promise<EqBandSettings[]> {
-    const result = await ipcRenderer.invoke('audio-engine:get-eq-bands', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-eq-bands',
+      await this.ensureEngineId()
+    )
     return result.bands ?? []
   }
 
@@ -276,7 +348,11 @@ class AudioEngineManager {
   // === 压缩器控制 ===
 
   async setCompressorEnabled(enabled: boolean): Promise<{ success: boolean; error?: string }> {
-    return ipcRenderer.invoke('audio-engine:set-compressor-enabled', await this.ensureEngineId(), enabled)
+    return ipcRenderer.invoke(
+      'audio-engine:set-compressor-enabled',
+      await this.ensureEngineId(),
+      enabled
+    )
   }
 
   async isCompressorEnabled(): Promise<boolean> {
@@ -292,7 +368,10 @@ class AudioEngineManager {
   }
 
   async getCompressor(): Promise<CompressorParams> {
-    const result = await ipcRenderer.invoke('audio-engine:get-compressor', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-compressor',
+      await this.ensureEngineId()
+    )
     return result.params ?? { thresholdDb: -24, ratio: 4, attackMs: 10, releaseMs: 100, kneeDb: 6 }
   }
 
@@ -307,7 +386,11 @@ class AudioEngineManager {
   // === 限制器控制 ===
 
   async setLimiterEnabled(enabled: boolean): Promise<{ success: boolean; error?: string }> {
-    return ipcRenderer.invoke('audio-engine:set-limiter-enabled', await this.ensureEngineId(), enabled)
+    return ipcRenderer.invoke(
+      'audio-engine:set-limiter-enabled',
+      await this.ensureEngineId(),
+      enabled
+    )
   }
 
   async isLimiterEnabled(): Promise<boolean> {
@@ -342,7 +425,10 @@ class AudioEngineManager {
   }
 
   async getLoudness(): Promise<LoudnessParams> {
-    const result = await ipcRenderer.invoke('audio-engine:get-loudness', await this.ensureEngineId())
+    const result = await ipcRenderer.invoke(
+      'audio-engine:get-loudness',
+      await this.ensureEngineId()
+    )
     return (
       result.params ?? {
         enabled: false,
@@ -354,7 +440,11 @@ class AudioEngineManager {
   }
 
   async setLoudnessEnabled(enabled: boolean): Promise<{ success: boolean; error?: string }> {
-    return ipcRenderer.invoke('audio-engine:set-loudness-enabled', await this.ensureEngineId(), enabled)
+    return ipcRenderer.invoke(
+      'audio-engine:set-loudness-enabled',
+      await this.ensureEngineId(),
+      enabled
+    )
   }
 
   async isLoudnessEnabled(): Promise<boolean> {
@@ -373,11 +463,7 @@ class AudioEngineManager {
     gamma: number
     sigma: number
   }): Promise<{ success: boolean; error?: string }> {
-    return ipcRenderer.invoke(
-      'audio-engine:set-virtual-bass',
-      await this.ensureEngineId(),
-      params
-    )
+    return ipcRenderer.invoke('audio-engine:set-virtual-bass', await this.ensureEngineId(), params)
   }
 
   // === 生命周期 ===
@@ -433,9 +519,7 @@ function toCloneable<T>(value: T, seen = new WeakSet<object>()): T {
 /** 在回调函数上挂 channel → 包装函数 的映射，供 on/off 精确移除监听器 */
 const IPC_WRAPPER_REGISTRY = '__audioEngineIpcWrappers'
 
-function getIpcRegistry(
-  callback: (...args: any[]) => void
-): Map<string, (...args: any[]) => void> {
+function getIpcRegistry(callback: (...args: any[]) => void): Map<string, (...args: any[]) => void> {
   const holder = callback as unknown as Record<string, Map<string, (...args: any[]) => void>>
   if (!holder[IPC_WRAPPER_REGISTRY]) {
     holder[IPC_WRAPPER_REGISTRY] = new Map()
@@ -448,7 +532,8 @@ const AUDIO_ENGINE_CHANNELS = [
   'audio-engine:ended',
   'audio-engine:error',
   'audio-engine:progress',
-  'audio-engine:stateChange'
+  'audio-engine:stateChange',
+  'audio-engine:crossfade-complete'
 ]
 
 function audioEngineOn(channel: string, callback: (...args: any[]) => void): void {
@@ -519,6 +604,28 @@ const api = {
     }
   },
 
+  /**
+   * 专辑过渡分析（一键分析）：主进程 utilityProcess 解码 + 评分，结果存 library_meta。
+   * 订阅方法同样返回 unsubscribe 闭包。
+   */
+  albumTransition: {
+    analyze: (payload: Record<string, unknown>) =>
+      ipcRenderer.invoke('album-transition:analyze', toCloneable(payload)),
+    cancel: () => ipcRenderer.invoke('album-transition:cancel'),
+    get: (albumKey: string) => ipcRenderer.invoke('album-transition:get', albumKey),
+    clear: (albumKey: string) => ipcRenderer.invoke('album-transition:clear', albumKey),
+    onProgress: (callback: (progress: unknown) => void): (() => void) => {
+      const wrapper = (_event: unknown, payload: unknown): void => callback(payload)
+      ipcRenderer.on('album-transition:progress', wrapper)
+      return () => ipcRenderer.removeListener('album-transition:progress', wrapper)
+    },
+    onDone: (callback: (event: unknown) => void): (() => void) => {
+      const wrapper = (_event: unknown, payload: unknown): void => callback(payload)
+      ipcRenderer.on('album-transition:done', wrapper)
+      return () => ipcRenderer.removeListener('album-transition:done', wrapper)
+    }
+  },
+
   audioEngine: {
     create: (config?: AudioEngineConfig) => audioEngineManager.create(config),
     destroy: () => audioEngineManager.destroy(),
@@ -562,12 +669,8 @@ const api = {
     setLoudnessEnabled: (enabled: boolean) => audioEngineManager.setLoudnessEnabled(enabled),
     isLoudnessEnabled: () => audioEngineManager.isLoudnessEnabled(),
 
-    setVirtualBass: (params: {
-      enabled: boolean
-      wetGain: number
-      gamma: number
-      sigma: number
-    }) => audioEngineManager.setVirtualBass(params),
+    setVirtualBass: (params: { enabled: boolean; wetGain: number; gamma: number; sigma: number }) =>
+      audioEngineManager.setVirtualBass(params),
 
     /** 读取 Windows 系统主音量（0~1，只读）；不支持/失败时 volume 为 null */
     getSystemVolume: () => ipcRenderer.invoke('system:get-volume'),
@@ -576,16 +679,55 @@ const api = {
 
     readAudioFile: (filePath: string) => audioEngineManager.readAudioFile(filePath),
 
+    // === 智能过渡 / 变速 ===
+    prepareNext: (
+      filePath: string,
+      offsetMs = 0,
+      stretchRatio = 1,
+      pitchScale = 1,
+      stretchHeadSec = 10
+    ) => audioEngineManager.prepareNext(filePath, offsetMs, stretchRatio, pitchScale, stretchHeadSec),
+    beginCrossfade: (durationMs: number, startDelayMs = 0, equalPower = true, bassSwap = true) =>
+      audioEngineManager.beginCrossfade(durationMs, startDelayMs, equalPower, bassSwap),
+    cancelCrossfade: () => audioEngineManager.cancelCrossfade(),
+    setPlaybackRate: (rate: number) => audioEngineManager.setPlaybackRate(rate),
+    getPlaybackRate: () => audioEngineManager.getPlaybackRate(),
+    getDuration: () => audioEngineManager.getDuration(),
+
+    /** 交叉淡化收尾（原生侧已切到下一曲），返回取消订阅函数 */
+    onCrossfadeComplete: (callback: () => void): (() => void) => {
+      const fn = callback as (...args: any[]) => void
+      audioEngineOn('audio-engine:crossfade-complete', fn)
+      return () => audioEngineOff('audio-engine:crossfade-complete', fn)
+    },
+
+    /** 同步输出配置（模式 / 设备变更时由设置页调用） */
+    setOutputConfig: (config: {
+      mode: 'webaudio' | 'wasapi-shared' | 'wasapi-exclusive'
+      deviceId?: string
+    }) => ipcRenderer.invoke('audio-engine:set-output-config', config),
+
+    /** 枚举 WASAPI 输出设备（v2 原生直接枚举，无需创建引擎） */
+    enumerateDevices: () => ipcRenderer.invoke('audio-engine:enumerate-devices'),
+
+    /** 探测设备是否可用（真实打开一次设备后立即关闭） */
+    probe: (config?: {
+      mode?: 'webaudio' | 'wasapi-shared' | 'wasapi-exclusive'
+      deviceId?: string
+    }) => ipcRenderer.invoke('audio-engine:probe', config),
+
     on: audioEngineOn,
     off: audioEngineOff,
     /** 订阅播放进度推送（主进程 250ms 一次），返回取消订阅函数 */
     onProgress: subscribeProgress,
 
-    getGainReductions: () =>
-      Promise.resolve({
-        compressorGR: 0,
-        limiterGR: 0
-      }),
+    getGainReductions: async () => {
+      const [compressorGR, limiterGR] = await Promise.all([
+        audioEngineManager.getCompressorGainReduction().catch(() => 0),
+        audioEngineManager.getLimiterGainReduction().catch(() => 0)
+      ])
+      return { compressorGR, limiterGR }
+    },
 
     getVersion: () => AudioEngineManager.getVersion(),
 
@@ -613,25 +755,6 @@ const api = {
     }
   },
 
-  // WASAPI 音频输出 (独占/共享模式)
-  wasapi: {
-    enumerateDevices: () => ipcRenderer.invoke('wasapi:enumerate-devices'),
-    create: (
-      sampleRate: number,
-      channels: number,
-      mode: 'Shared' | 'Exclusive',
-      deviceId?: string
-    ) => ipcRenderer.invoke('wasapi:create', sampleRate, channels, mode, deviceId),
-    destroy: (engineId: string) => ipcRenderer.invoke('wasapi:destroy', engineId),
-    start: (engineId: string) => ipcRenderer.invoke('wasapi:start', engineId),
-    stop: (engineId: string) => ipcRenderer.invoke('wasapi:stop', engineId),
-    outputAudio: (engineId: string, data: number[], channels: number, sampleRate: number) =>
-      ipcRenderer.invoke('wasapi:output-audio', engineId, data, channels, sampleRate),
-    flush: (engineId: string) => ipcRenderer.invoke('wasapi:flush', engineId),
-    getState: (engineId: string) => ipcRenderer.invoke('wasapi:get-state', engineId),
-    getVersion: () => ipcRenderer.invoke('wasapi:get-version')
-  },
-
   // 网易云音乐（搜索 / 播放地址 / 热搜 / 账号登录）
   netease: {
     search: (keywords: string, offset = 0, limit = 30) =>
@@ -655,7 +778,10 @@ const api = {
       ipcRenderer.invoke('netease:artist-songs', id, offset, limit),
     artistAlbums: (id: number, offset = 0, limit = 100) =>
       ipcRenderer.invoke('netease:artist-albums', id, offset, limit),
-    albumTracks: (id: number) => ipcRenderer.invoke('netease:album-tracks', id)
+    albumTracks: (id: number) => ipcRenderer.invoke('netease:album-tracks', id),
+    newSongs: (limit = 12) => ipcRenderer.invoke('netease:new-songs', limit),
+    toplists: (limit = 6) => ipcRenderer.invoke('netease:toplists', limit),
+    topArtists: (limit = 12) => ipcRenderer.invoke('netease:top-artists', limit)
   },
 
   // 在线音频缓存（缓存目录管理 / 统计 / 清理）

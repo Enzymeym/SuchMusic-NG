@@ -7,7 +7,11 @@ import { setPrimaryColor, setGlobalFontFamily } from '../themes'
 import { usePlayerStore } from './playerStore'
 import { extractImageColorsCached } from '../utils/imageColors'
 import { mixWithBlack, mixWithWhite, getBrightness } from '../utils/color'
-import { getDefaultOutputMode, type AudioOutputMode } from '../utils/audioOutputModeManager'
+import {
+  coerceOutputMode,
+  getDefaultOutputMode,
+  type AudioOutputMode
+} from '../utils/audioOutputModeManager'
 
 export interface GeneralSettings {
   closeAction: 'minimize' | 'quit'
@@ -29,6 +33,10 @@ export interface AppearanceSettings {
   playlistLayoutStyle: 'classic' | 'modern'
   songListStyle: 'card' | 'plain'
   themeColorFollowsCover: boolean
+  /** 全局着色：由封面提取色彩生成整套界面配色（背景、面板、文字、强调色） */
+  globalTintEnabled: boolean
+  /** 全局着色强度（0-1），越大封面主色渗透越明显 */
+  globalTintStrength: number
   /** 首页是否显示推荐主卡片（关闭后首页只保留问候语与快捷入口） */
   homeShowInfoCards: boolean
 }
@@ -50,7 +58,7 @@ export interface PlaybackSettings {
   lyricsAlignPosition: number
   lyricsBlurEnabled: boolean
   lyricsSpringEnabled: boolean
-  playerBackgroundStyle: 'classic' | 'amll'
+  playerBackgroundStyle: 'classic' | 'amll' | 'fluid'
   /** 动态背景流动速度（0.5-6，越大流动越快，默认 2） */
   dynamicBackgroundFlowSpeed: number
   /** 动态背景动画帧率（15-60，越低越省 GPU，默认 30） */
@@ -59,6 +67,14 @@ export interface PlaybackSettings {
   dynamicBackgroundAudioReactive: number
   /** 动态背景渲染分辨率比例（0.25-1，越低越省性能、画面越糊，默认 0.45） */
   dynamicBackgroundRenderScale: number
+  /** 流体背景流动速度（0-3，默认 1） */
+  fluidBackgroundSpeed: number
+  /** 流体背景光晕柔和度（0-1，默认 0.6） */
+  fluidBackgroundBlur: number
+  /** 流体背景色彩强度（0-2，默认 1） */
+  fluidBackgroundIntensity: number
+  /** 流体背景边角压暗（0-1，默认 0.15） */
+  fluidBackgroundVignette: number
   /** 是否显示翻译歌词 */
   lyricsShowTranslation: boolean
   /** 是否显示音译歌词（罗马音等） */
@@ -141,6 +157,8 @@ export const useSettingsStore = defineStore('settings', () => {
     playlistLayoutStyle: 'classic',
     songListStyle: 'card',
     themeColorFollowsCover: false,
+    globalTintEnabled: false,
+    globalTintStrength: 0.65,
     homeShowInfoCards: true
   })
 
@@ -170,6 +188,11 @@ export const useSettingsStore = defineStore('settings', () => {
     dynamicBackgroundFps: 30,
     dynamicBackgroundAudioReactive: 1.0,
     dynamicBackgroundRenderScale: 0.45,
+    // 流体背景（suth-fluid-bg）参数
+    fluidBackgroundSpeed: 1,
+    fluidBackgroundBlur: 0.6,
+    fluidBackgroundIntensity: 1,
+    fluidBackgroundVignette: 0.15,
     // 翻译与音译
     lyricsShowTranslation: true,
     lyricsShowTransliteration: true,
@@ -278,6 +301,13 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(
     [() => playback.value.audioOutputMode, () => playback.value.audioOutputDeviceId],
     ([mode, deviceId]) => {
+      // Windows 端强制 WASAPI：任何来源的 webaudio 都先归一，再同步给主进程。
+      // 归一结果写回 store（触发一次稳定的二次 watch），保证 UI 与播放路径一致。
+      const effectiveMode = coerceOutputMode(mode)
+      if (effectiveMode !== mode) {
+        playback.value.audioOutputMode = effectiveMode
+        return
+      }
       // 离开 Web Audio 模式时释放渲染进程的 AudioContext（其单例在 WASAPI 模式下
       // 无任何播放请求但仍占用一条 Web Audio 音频线程，属资源泄漏）。
       // 切回 Web Audio 模式播放时 loadFromArrayBuffer 会按需重建，故 dispose 安全。
@@ -370,6 +400,18 @@ export const useSettingsStore = defineStore('settings', () => {
         if (data.appearance) appearance.value = { ...appearance.value, ...data.appearance }
         if (data.playback) playback.value = { ...playback.value, ...data.playback }
         if (data.local) local.value = { ...local.value, ...data.local }
+        // 倍速只由下拉菜单的固定档位写入，磁盘里出现别的值只可能是旧版本遗留
+        // 或被外部改坏的脏数据。脏值会让「默认就是 1.0x」不成立，且用户无法从 UI
+        // 看出当前实际倍速 —— 这里直接归一到最近的合法档位。
+        const RATE_PRESETS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+        const storedRate = Number(playback.value.playbackRate)
+        if (!Number.isFinite(storedRate) || storedRate < 0.25 || storedRate > 4) {
+          playback.value.playbackRate = 1.0
+        } else if (!RATE_PRESETS.some((r) => Math.abs(r - storedRate) < 1e-3)) {
+          playback.value.playbackRate = RATE_PRESETS.reduce((a, b) =>
+            Math.abs(b - storedRate) < Math.abs(a - storedRate) ? b : a
+          )
+        }
         // 旧版本没有 performance 分组：缺失时保留默认值，天然向后兼容
         if (data.performance) performance.value = { ...performance.value, ...data.performance }
       } catch (e) {
@@ -405,6 +447,10 @@ export const useSettingsStore = defineStore('settings', () => {
 
   // Initialize - 必须在 watch 之前加载，避免加载过程触发不必要的保存
   loadSettings()
+
+  // Windows 端固定使用 WASAPI：历史设置里可能残留 webaudio，读入后立即归一，
+  // 否则首帧 UI / isWebAudioMode 会短暂与强制策略不一致。
+  playback.value.audioOutputMode = coerceOutputMode(playback.value.audioOutputMode)
 
   // 监听每个设置分组的属性变化，使用深度监听确保嵌套属性变更也能触发保存
   watch(

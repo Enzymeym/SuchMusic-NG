@@ -1137,8 +1137,10 @@ export function computeTransitionPlan(p: TransitionPlanParams): TransitionPlan {
     ) {
       tempoMatch = true // 2 倍频对齐（半速 / 倍速）
     } else if (rawRatio >= 0.8 && rawRatio <= 1.25) {
-      // 轻微差异：对下一曲变速对齐（1/比值，限 ±25%，超出不强变速）
-      stretchRatio = 1 / rawRatio
+      // 轻微差异：对下一曲变速对齐。stretchRatio 是「时长倍数」（>1 变慢），
+      // next 比 current 快时也必须变慢，因此直接用比值而不是倒数。
+      // 限 ±25%，超出不强变速。
+      stretchRatio = rawRatio
       tempoMatch = true
     }
   }

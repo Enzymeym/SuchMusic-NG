@@ -10,6 +10,8 @@ import {
 } from 'naive-ui'
 import 'mingcute_icon/font/Mingcute.css'
 import { themeOverridesRef, setPrimaryColor } from './themes'
+import { globalTintScheme } from './themes/globalTint'
+import { useGlobalTint } from './composables/useGlobalTint'
 import { useSettingsStore } from './stores/settingsStore'
 import { usePlayerStore } from './stores/playerStore'
 import { usePlaylistStore } from './stores/playlistStore'
@@ -52,19 +54,55 @@ const isAuxWindow = computed(() => isDesktopLyric.value || isTaskbarControl.valu
 // 深色模式下统一深化 NaiveUI 组件背景，与窗口深黑便捷基底对齐，并带轻微描边
 const providerOverrides = computed(() => {
   const base = themeOverridesRef.value
-  if (isAuxWindow.value || !isDark.value) return base
+  if (isAuxWindow.value) return base
+
+  // 全局着色优先：整套 Naive 组件配色（底色 / 面板 / 文字 / 强调色）都来自封面衍生方案
+  const tint = globalTintScheme.value
+  if (tint) {
+    return {
+      ...base,
+      common: {
+        ...base.common,
+        primaryColor: tint.accent,
+        primaryColorHover: tint.accentHover,
+        primaryColorPressed: tint.accentPressed,
+        primaryColorSuppl: tint.accentHover,
+        bodyColor: tint.bg,
+        cardColor: tint.surface,
+        modalColor: tint.surfaceElevated,
+        popoverColor: tint.surfaceElevated,
+        tableColor: tint.surfaceElevated,
+        actionColor: tint.surfaceMuted,
+        inputColor: tint.surfaceMuted,
+        tagColor: tint.surfaceMuted,
+        hoverColor: tint.surfaceMuted,
+        borderColor: tint.border,
+        dividerColor: tint.divider,
+        textColorBase: tint.text1,
+        textColor1: tint.text1,
+        textColor2: tint.text2,
+        textColor3: tint.text3,
+        placeholderColor: tint.text3
+      }
+    }
+  }
+
+  if (!isDark.value) return base
+  // 普通深色：把「页面底」压到近黑、把「卡片/浮层」提亮，靠亮度差而不是描边来分层，
+  // 否则 cardColor 与 bodyColor 只差两三个色阶，内容会糊在背景里。
   return {
     ...base,
     common: {
       ...base.common,
-      bodyColor: '#07070b',
-      cardColor: '#0a0a0f',
-      modalColor: '#0b0b11',
-      popoverColor: '#0b0b11',
-      tableColor: '#0b0b11',
-      actionColor: '#0d0d13',
-      borderColor: 'rgba(255,255,255,0.08)',
-      dividerColor: 'rgba(255,255,255,0.06)'
+      bodyColor: '#0a0a0e',
+      cardColor: '#17171e',
+      modalColor: '#1b1b23',
+      popoverColor: '#1b1b23',
+      tableColor: '#141419',
+      actionColor: '#1f1f27',
+      inputColor: '#1a1a21',
+      borderColor: 'rgba(255,255,255,0.13)',
+      dividerColor: 'rgba(255,255,255,0.09)'
     }
   }
 })
@@ -89,6 +127,9 @@ if (!isAuxWindow.value) useVolumeBalanceAutoAnalyze()
 // 必须在启动时挂上（而不是等用户打开音效面板），否则持久化的「跟随系统音量」
 // 要等到弹窗打开过一次才真正生效。
 if (!isAuxWindow.value) useSystemVolume()
+
+// 全局着色：监听封面取色并写入全局 CSS 变量（辅助窗口不参与）
+if (!isAuxWindow.value) useGlobalTint()
 
 // 开屏动画状态控制
 const appReady = ref(false)

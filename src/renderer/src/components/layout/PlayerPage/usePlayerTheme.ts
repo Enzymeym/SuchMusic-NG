@@ -15,6 +15,11 @@ export function usePlayerTheme() {
   // 播放页内的主题色（只作用于本页）
   const playerThemeColor = ref('#2C8EFD')
   const lastCoverForTheme = ref<string | null>(null)
+  /**
+   * 封面主色三元组（main / secondary / third，未提升亮度的原始值）。
+   * 供流体背景使用：它需要多个色相才能铺出分层渐变，单色会退化成一块同色。
+   */
+  const coverPalette = ref<string[]>([])
 
   /**
    * 归一化主题色
@@ -62,6 +67,7 @@ export function usePlayerTheme() {
         if (seq !== extractSeq) return // 竞态：已切换到新封面
         const candidates = [palette.main, palette.secondary, palette.third].filter(Boolean)
         if (!candidates.length) return
+        coverPalette.value = candidates
         let best = candidates[0]
         let bestBrightness = getBrightness(best) ?? 0
         for (let i = 1; i < candidates.length; i++) {
@@ -80,6 +86,7 @@ export function usePlayerTheme() {
 
   return {
     playerThemeColor,
+    coverPalette,
     playerPageStyle
   }
 }

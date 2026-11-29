@@ -1,0 +1,87 @@
+/*
+ * 全局着色（封面取色）基础变量与容器接管
+ *
+ * 这里的默认值 = 关闭该功能时的表现，与改造前各组件硬编码的颜色一致。
+ * 开启后由 themes/globalTint.ts 把配色写成 <html> 的内联变量覆盖默认值，
+ * 并挂上 data-tint="on"；关闭时移除内联变量与属性，界面完全回到原样。
+ */
+:root {
+  --tint-bg: #f6f6f6;
+  --tint-page-bg: #f6f6f6;
+  --tint-surface: #ffffff;
+  --tint-surface-elevated: #ffffff;
+  --tint-surface-muted: #e7e6e6;
+  --tint-surface-sunken: #f7f7fa;
+  --tint-overlay: rgba(0, 0, 0, 0.028);
+  --tint-overlay-hover: rgba(0, 0, 0, 0.05);
+  --tint-border-soft: rgba(0, 0, 0, 0.08);
+  --tint-border: rgba(0, 0, 0, 0.09);
+  --tint-divider: rgba(0, 0, 0, 0.06);
+  --tint-text-1: #1f1f24;
+  --tint-text-2: #5c5c66;
+  --tint-text-3: #8b8b96;
+  --tint-accent: #2c8efd;
+  --tint-accent-hover: #4d9ffd;
+  --tint-accent-pressed: #1f7ce0;
+  --tint-accent-text: #2c8efd;
+  --tint-accent-soft: rgba(44, 142, 253, 0.12);
+}
+
+html[data-theme='dark'] {
+  --tint-bg: #0c0c11;
+  --tint-page-bg: #0c0c11;
+  --tint-surface: #18181c;
+  --tint-surface-elevated: #1c1c22;
+  --tint-surface-muted: #232329;
+  --tint-surface-sunken: #23232c;
+  --tint-overlay: rgba(255, 255, 255, 0.045);
+  --tint-overlay-hover: rgba(255, 255, 255, 0.075);
+  --tint-border-soft: rgba(255, 255, 255, 0.075);
+  --tint-border: rgba(255, 255, 255, 0.1);
+  --tint-divider: rgba(255, 255, 255, 0.07);
+  --tint-text-1: rgba(255, 255, 255, 0.92);
+  --tint-text-2: rgba(255, 255, 255, 0.72);
+  --tint-text-3: rgba(255, 255, 255, 0.46);
+  --tint-accent-soft: rgba(44, 142, 253, 0.18);
+}
+
+/* 开启着色后，容器底色与窗口底色一起过渡，切歌时不会硬切 */
+html[data-tint='on'] body,
+html[data-tint='on'] .middle-layout,
+html[data-tint='on'] .footer,
+html[data-tint='on'] .player-bar-root,
+html[data-tint='on'] .n-layout,
+html[data-tint='on'] .n-layout-sider,
+html[data-tint='on'] .n-card {
+  transition:
+    background-color 0.5s ease,
+    background 0.5s ease,
+    border-color 0.5s ease,
+    color 0.5s ease;
+}
+
+/* 窗口基底：纯底色。原有的封面模糊 / 渐变装饰层保持原样，不参与着色 */
+html[data-tint='on'] {
+  background: var(--tint-bg);
+}
+
+html[data-tint='on'] body {
+  background: var(--tint-bg) !important;
+  border-color: var(--tint-border);
+  color: var(--tint-text-1);
+}
+
+/* 侧栏由 Naive 的 --n-color 控制，这里直接用面板色接管 */
+html[data-tint='on'] .sidebar,
+html[data-tint='on'] .n-layout-sider {
+  background-color: var(--tint-surface) !important;
+}
+
+/* 滚动条滑块跟随强调色，保证滚动条也是「这一套配色」 */
+html[data-tint='on'] ::-webkit-scrollbar-thumb {
+  background-color: var(--tint-accent-soft) !important;
+}
+
+html[data-tint='on'] ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--tint-accent) !important;
+}

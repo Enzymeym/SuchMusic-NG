@@ -1,5 +1,7 @@
 @import './base.css';
+@import './scrollbar.css';
 @import './naive-hook.css';
+@import './global-tint.css';
 /* 引入 highlight.js 默认代码高亮主题样式 */
 @import 'highlight.js/styles/github.css';
 

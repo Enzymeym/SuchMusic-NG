@@ -1,0 +1,14 @@
+Such Music - third-party notices
+
+This product includes the Rubber Band Library (https://breakfastquay.com/rubberband/),
+used for pitch-preserving tempo alignment in automix transitions.
+
+Rubber Band Library is licensed under the GNU General Public License,
+version 2 or (at your option) any later version (GPL-2.0-or-later).
+The Rust bindings used by this product are distributed under the same license.
+
+The source code of the Rubber Band Library is available from:
+  https://github.com/breakfastquay/rubberband
+
+Such Music itself is distributed under the GNU Affero General Public License,
+version 3 (AGPL-3.0). See the LICENSE file for details.

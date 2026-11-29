@@ -38,6 +38,15 @@ jobs:
           node-version: 22
           cache: 'pnpm'
 
+      # rubberband-sys 用 bindgen 生成 bindings，Windows 构建必须有 libclang。
+      - name: Setup LLVM (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '19'
+          directory: ${{ runner.temp }}/llvm
+          env: true
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -60,6 +69,13 @@ jobs:
         run: pnpm run build:win --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # build-native.ps1 编译失败只告警并沿用旧 .node；这里对新产物做硬门禁。
+      - name: Verify Rubber Band in rebuilt native module
+        if: matrix.os == 'windows-latest'
+        run: node scripts/verify-native.mjs --strict
+        env:
+          REQUIRE_RUBBERBAND: '1'
 
       - name: Build for macOS
         if: matrix.os == 'macos-latest'

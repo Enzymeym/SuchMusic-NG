@@ -31,6 +31,9 @@ import type {
 /** Host API 版本（用于 ctx.host.apiVersion） */
 export const HOST_API_VERSION = '2.0.0'
 
+/** 对插件上报的澜音桌面版本（v3 从这里起可用） */
+export const CERU_COMPAT_APP_VERSION = '2.5.0'
+
 /** 宿主已接通的能力标识 */
 const CONNECTED_CAPABILITIES = [
   'storage',
@@ -61,6 +64,12 @@ export interface CeruCtxHost {
   registerLyricConverter(id: string, impl: any): () => void
   /** 注册歌单导入器 */
   registerPlaylistImporter(id: string, impl: any): () => void
+
+  /**
+   * v3 生命周期钩子（`ctx.lifecycle.onEnable/onAppReady/onDisable`）。
+   * v3 插件常把 Provider 注册放在 `onEnable` 里，宿主必须在激活后立即执行这批回调。
+   */
+  registerLifecycle?(phase: 'enable' | 'appReady' | 'disable', fn: () => any): void
 
   /** 插件私有 JSON 存储 */
   storageGet(key: string): Promise<any>
@@ -147,18 +156,25 @@ export interface CeruHostModules {
 }
 
 /** 构造内建模块实例（每个插件宿主构造一次，`ctx.modules` 与 `__ceruRequire` 共用） */
-export function createHostModules(host: CeruCtxHost, realm?: HostRealm): CeruHostModules {
-  const http = createHttpModule({
-    authorize: async (permissionKey) => {
-      if (!permissionKey) return
-      const status = await host.queryPermission(permissionKey)
-      if (status === 'granted') return
-      const grant = await host.requestPermission(permissionKey)
-      if (grant.status !== 'granted') {
-        throw new Error(`澜音插件缺少「${permissionKey}」权限，网络请求被拒绝`)
+export function createHostModules(
+  host: CeruCtxHost,
+  realm?: HostRealm,
+  options: { unwrapHttpResponses?: boolean } = {}
+): CeruHostModules {
+  const http = createHttpModule(
+    {
+      authorize: async (permissionKey) => {
+        if (!permissionKey) return
+        const status = await host.queryPermission(permissionKey)
+        if (status === 'granted') return
+        const grant = await host.requestPermission(permissionKey)
+        if (grant.status !== 'granted') {
+          throw new Error(`澜音插件缺少「${permissionKey}」权限，网络请求被拒绝`)
+        }
       }
-    }
-  })
+    },
+    { unwrapResponses: options.unwrapHttpResponses }
+  )
 
   const legacyHttp = createLegacyHttpModule({
     request: (input) => performHttpRequest(input),
@@ -401,6 +417,44 @@ export function buildPluginContext(
     }
   }
 
+  /**
+   * v3 生命周期。宿主没有常驻的「启用 → 应用就绪」时序：
+   * 插件被加载即视为启用，因此把回调收集起来，在 `init()` 内依次执行。
+   */
+  const lifecycle = {
+    onEnable(fn: () => any): () => void {
+      host.registerLifecycle?.('enable', fn)
+      return noop
+    },
+    onAppReady(fn: () => any): () => void {
+      host.registerLifecycle?.('appReady', fn)
+      return noop
+    },
+    onDisable(fn: () => any): () => void {
+      host.registerLifecycle?.('disable', fn)
+      return noop
+    },
+    onInstall: (): (() => void) => noop,
+    onUninstall: (): (() => void) => noop,
+    onUpdate: (): (() => void) => noop,
+    onIdle: (): (() => void) => noop,
+    onOnline: (): (() => void) => noop,
+    onOffline: (): (() => void) => noop,
+    onLocaleChange: (): (() => void) => noop,
+    onThemeChange: (): (() => void) => noop,
+    onConfigChange: (): (() => void) => noop,
+    onPermissionChange: (): (() => void) => noop,
+    onBeforeQuit: (): (() => void) => noop,
+    onWindowShow: (): (() => void) => noop,
+    onWindowHide: (): (() => void) => noop,
+    onWindowFocus: (): (() => void) => noop,
+    onWindowBlur: (): (() => void) => noop,
+    onSuspend: (): (() => void) => noop,
+    onResume: (): (() => void) => noop,
+    onLock: (): (() => void) => noop,
+    onUnlock: (): (() => void) => noop
+  }
+
   const actions = {
     register(id: string, handler: (input: any, op: OperationContext) => any): () => void {
       return host.registerAction(id, handler)
@@ -463,6 +517,53 @@ export function buildPluginContext(
     account,
     providers,
     actions,
+    lifecycle,
+    /**
+     * 应用信息。v3 插件常用 `ctx.app.getInfo().version` 判断宿主是否支持 v3 能力，
+     * 这里报出首个支持 v3 的澜音桌面版本（2.5.0）。
+     */
+    app: {
+      async getInfo(): Promise<Record<string, any>> {
+        return {
+          version: CERU_COMPAT_APP_VERSION,
+          name: 'Such Music',
+          platform: process.platform,
+          locale: 'zh-CN'
+        }
+      },
+      async getPath(name?: string): Promise<never> {
+        throw new Error(`澜音宿主未开放文件系统路径（${name ?? 'userData'}）`)
+      }
+    },
+    /**
+     * 跨插件音源调用（`ctx.music.*`）。本应用未接通插件间服务，
+     * 明确报错，避免插件把「空结果」误当成上游没有版权。
+     */
+    music: {
+      async sources(): Promise<any[]> {
+        return []
+      },
+      async search(): Promise<never> {
+        throw new Error('澜音宿主尚未接通「跨插件音源」服务')
+      },
+      async suggest(): Promise<string[]> {
+        return []
+      },
+      async hotSearch(): Promise<string[]> {
+        return []
+      },
+      tracks: {
+        async resolve(): Promise<never> {
+          throw new Error('澜音宿主尚未接通「跨插件音源」服务')
+        },
+        async lyrics(): Promise<never> {
+          throw new Error('澜音宿主尚未接通「跨插件音源」服务')
+        },
+        async artwork(): Promise<undefined> {
+          return undefined
+        }
+      }
+    },
     lyricConverters,
     playlistImporters,
     playback,

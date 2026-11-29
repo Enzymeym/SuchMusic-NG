@@ -1,12 +1,18 @@
 /**
- * 音源插件（洛雪 LX v2 / 澜音 Ceru v2）统一类型定义
+ * 音源插件（洛雪 LX / 澜音 Ceru / MusicFree）统一类型定义
  *
- * 说明：本模块运行在主进程，负责把两类第三方插件的音乐能力归一化成
+ * 说明：本模块运行在主进程，负责把各生态第三方插件的音乐能力归一化成
  *       一套宿主内部接口，供 IPC 层与渲染层消费。
  */
 
-/** 插件生态种类 */
-export type SourcePluginKind = 'lx' | 'ceru'
+/**
+ * 插件生态种类
+ * - `lx`：洛雪 LX Music 自定义源
+ * - `ceru`：澜音 Ceru v2（`contributes.providers`）
+ * - `ceru3`：澜音 Ceru v3（`manifestVersion: 3`，`provides.providers`）
+ * - `musicfree`：MusicFree 插件（`module.exports.platform`）
+ */
+export type SourcePluginKind = 'lx' | 'ceru' | 'ceru3' | 'musicfree'
 
 /** 平台标识：洛雪固定 kw/kg/tx/wy/mg/local；澜音为自定义 providerId */
 export type SourceKey = string

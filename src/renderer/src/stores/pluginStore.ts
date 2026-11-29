@@ -12,7 +12,7 @@ import { computed, ref } from 'vue'
 import { usePlaylistStore } from './playlistStore'
 import type { SettingField, V2PluginSummary } from '../../../shared/plugin/types'
 
-export type PluginKind = 'v2' | 'lx' | 'ceru'
+export type PluginKind = 'v2' | 'lx' | 'ceru' | 'ceru3' | 'musicfree'
 
 /** 设置模态框的目标 */
 export interface SettingsTarget {
@@ -48,7 +48,7 @@ export const usePluginStore = defineStore('plugin', () => {
     }
   }
 
-  /** 从文件导入（自动识别 v2 / 洛雪 / 澜音） */
+  /** 从文件导入（自动识别 v2 / 洛雪 / 澜音 / MusicFree） */
   async function importFromFile(filePath: string): Promise<{ ok: boolean; kind?: string }> {
     loading.value = true
     try {
@@ -197,7 +197,10 @@ export const usePluginStore = defineStore('plugin', () => {
         switch (request.action) {
           case 'createPlaylist': {
             const { name, tracks } = request.params
-            const playlist = playlistStore.createPlaylistFromTracks(name, normalizeTracks(tracks || []))
+            const playlist = playlistStore.createPlaylistFromTracks(
+              name,
+              normalizeTracks(tracks || [])
+            )
             result = playlist
             break
           }
@@ -284,7 +287,8 @@ export const usePluginStore = defineStore('plugin', () => {
         }
       }
       const hasPath = track.filePath || track.path || track.url
-      const title = track.title || track.name || (hasPath ? parseFileName(hasPath).title : '未知歌曲')
+      const title =
+        track.title || track.name || (hasPath ? parseFileName(hasPath).title : '未知歌曲')
       const artist = track.artist || (hasPath ? parseFileName(hasPath).artist : '未知歌手')
       return {
         id: track.id || `plg-${Date.now()}-${index}`,

@@ -78,16 +78,47 @@ const appleLyrics = computed<CoreLyricLine[]>(() =>
 )
 
 /**
- * CoreLyricLine（毫秒）→ 简洁列表的 LyricLine（秒）
- * 无论原始格式是 LRC/YRC/TTML/QRC，行文本都从词序列拼出，保证内容与 AMLL 一致；
- * 翻译已在解析阶段按时间戳合并到每行，这里直接透传。
+ * CoreLyricLine（毫秒）→ 简洁列表的 ParsedLyrics（秒）
+ *
+ * 逐词时间必须保留：新的歌词组件靠 `words` 做卡拉OK填充和长音强调，
+ * 只给整行时间会退化成「整行一起亮」。
+ * - 背景和声行（`isBG`）并入上一行，渲染为主唱下方的小字行；
+ * - 对唱行（`isDuet`）靠右对齐。
  */
-function toSimpleLyricLine(line: CoreLyricLine): SimpleLyricLine {
-  return {
-    time: line.startTime / 1000,
-    text: (line.words ?? []).map((w) => w.word).join(''),
-    translation: line.translatedLyric || undefined
+function toKitLyrics(lines: CoreLyricLine[]): ParsedLyrics {
+  const out: SimpleLyricLine[] = []
+
+  for (const line of lines) {
+    const coreWords = line.words ?? []
+    const words = coreWords
+      .filter((w) => (w.word ?? '').length > 0)
+      .map((w) => ({
+        text: w.word,
+        startTime: w.startTime / 1000,
+        duration: Math.max(0, (w.endTime - w.startTime) / 1000),
+        background: line.isBG || undefined
+      }))
+
+    const text =
+      words.map((w) => w.text).join('') || (coreWords[0]?.word ?? '')
+
+    // 背景和声行：挂到上一行，单独成行会把主唱和和声拆成两条滚动行
+    const prev = out[out.length - 1]
+    if (line.isBG && prev) {
+      prev.words = [...(prev.words ?? []), ...words]
+      continue
+    }
+
+    out.push({
+      time: line.startTime / 1000,
+      text,
+      translation: line.translatedLyric || undefined,
+      words: words.length ? words : undefined,
+      duet: line.isDuet || undefined
+    })
   }
+
+  return { lines: out }
 }
 
 const suthLyrics = computed<ParsedLyrics | null>(() => {
@@ -98,7 +129,7 @@ const suthLyrics = computed<ParsedLyrics | null>(() => {
   }
   const lines = coreLyrics.value
   if (!lines.length) return null
-  return { lines: lines.map(toSimpleLyricLine) }
+  return toKitLyrics(lines)
 })
 
 const currentTimeMs = computed(() => Math.round(props.currentTime * 1000))
@@ -123,23 +154,14 @@ const wordFadeWidth = computed(() => settingsStore.playback.amllWordFadeWidth)
 /** 当前歌词行垂直位置（0.0-1.0，0.5 为居中），仅 Apple 风格歌词生效 */
 const alignPosition = computed(() => settingsStore.playback.lyricsAlignPosition / 100)
 
-const handleLineClick = (event: any) => {
-  const rawLine =
-    event && event.line && typeof event.line.getLine === 'function'
-      ? event.line.getLine()
-      : event &&
-          event.detail &&
-          event.detail.line &&
-          typeof event.detail.line.getLine === 'function'
-        ? event.detail.line.getLine()
-        : null
+/**
+ * 跳转到指定毫秒位置
+ * 手动 seek 会中断智能过渡流程：跳到末尾区域后若仍按原触发点执行交叉淡化，
+ * 会出现两首歌同时播放的错觉。
+ */
+const seekToMs = (targetMs: number) => {
+  if (!Number.isFinite(targetMs) || targetMs < 0) return
 
-  const startTime = rawLine && typeof rawLine.startTime === 'number' ? rawLine.startTime : null
-  if (startTime == null || startTime < 0) return
-
-  const targetMs = Math.round(startTime)
-
-  // 手动 seek：中断过渡流程，避免跳到末尾区域后仍按原触发点执行交叉淡化
   const transitionController = getTransitionController()
   if (transitionController.isActive) {
     transitionController.abort()
@@ -156,6 +178,28 @@ const handleLineClick = (event: any) => {
 
   // seek 中断了过渡流程：重新武装智能过渡，剩余播放时间仍能触发过渡
   transitionController.rearmAfterSeek()
+}
+
+/** 简洁列表（suth-lyric-kit）点击行：事件直接给出秒级时间 */
+const handleLyricSeek = (time: number) => {
+  seekToMs(Math.round(time * 1000))
+}
+
+const handleLineClick = (event: any) => {
+  const rawLine =
+    event && event.line && typeof event.line.getLine === 'function'
+      ? event.line.getLine()
+      : event &&
+          event.detail &&
+          event.detail.line &&
+          typeof event.detail.line.getLine === 'function'
+        ? event.detail.line.getLine()
+        : null
+
+  const startTime = rawLine && typeof rawLine.startTime === 'number' ? rawLine.startTime : null
+  if (startTime == null || startTime < 0) return
+
+  seekToMs(Math.round(startTime))
 }
 
 /**
@@ -189,7 +233,7 @@ watch([hidePassedLines, appleLyrics], ([enabled]) => {
 </script>
 
 <template>
-  <div class="lyric-player-container lyric-am">
+  <div class="lyric-player-container lyric-am" :class="{ 'is-suth': mode === 'suth' }">
     <div v-if="showLoading" class="lyric-loading">
       <span>正在加载歌词...</span>
     </div>
@@ -201,7 +245,10 @@ watch([hidePassedLines, appleLyrics], ([enabled]) => {
         :font-size="fontSize"
         :line-gap="lineGap"
         :active-color="activeLineColor"
-        :playing="playerStore.isPlaying && windowActive"
+        :enable-blur="enableBlur"
+        :enable-spring="enableSpring"
+        :is-playing="playerStore.isPlaying && windowActive"
+        @seek="handleLyricSeek"
       />
       <AMLLLyricPlayer
         v-else
@@ -237,6 +284,8 @@ watch([hidePassedLines, appleLyrics], ([enabled]) => {
   height: 100%;
   overflow: hidden;
   isolation: isolate;
+  /* 投影只给 AMLL 层的深色文字用。suth 歌词组件自己按「焦点行纯白 + 卡拉OK 明暗」
+     区分层级，再加一层全屏 drop-shadow 会让每个字后面浮出一层模糊的字。 */
   filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.2));
   mask: linear-gradient(
     180deg,
@@ -321,6 +370,18 @@ watch([hidePassedLines, appleLyrics], ([enabled]) => {
 
   :deep(.am-lyric div[class*='lyricMainLine'] span) {
     text-align: start;
+  }
+
+  &.is-suth {
+    /* suth 歌词组件自带 87%/14% 的自适应布局和顶部渐隐遮罩，
+       容器再叠一层就会同时下移又双重羽化。 */
+    filter: none;
+    mask: none;
+
+    :deep(.lyrics-view) {
+      height: 100%;
+      top: 0;
+    }
   }
 }
 

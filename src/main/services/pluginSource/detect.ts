@@ -4,6 +4,8 @@
  * 几类插件在同一目录下可能混杂，加载前需判定归属：
  *  - lx：洛雪 LX Music v2 desktop 自定义源（JSDoc 头 + globalThis.lx）
  *  - ceru：澜音 Ceru v2（exports.manifest / definePlugin）
+ *  - ceru3：澜音 Ceru v3（同一容器，但 manifestVersion: 3）
+ *  - musicfree：MusicFree 插件（module.exports.platform + getMediaSource）
  *  - such-v2：本应用 v2 插件（JSDoc 头 + such.register），由「设置 → 插件」加载
  *  - such：v1 老插件（window.source），已不再支持
  */
@@ -46,6 +48,10 @@ export function detectPluginKind(code: string): DetectResult {
     /\bdefinePlugin\s*\(/.test(code) ||
     (/contributes\s*:/.test(code) && /\bproviders\s*:/.test(code))
   ) {
+    // v3 与 v2 共用 `exports.manifest` 容器，靠 manifest 里的 manifestVersion 区分。
+    // 头部（前 8KB）足够覆盖 CLI 产物的 manifest 赋值，避免把 body 里的字样误判。
+    const header = code.slice(0, 8192)
+    if (/\bmanifestVersion\s*:\s*3\b/.test(header)) return 'ceru3'
     return 'ceru'
   }
 
@@ -58,6 +64,15 @@ export function detectPluginKind(code: string): DetectResult {
     /globalThis\s*\.\s*such\b/.test(code)
   ) {
     return 'such-v2'
+  }
+
+  // MusicFree：CommonJS 导出 platform + 协议方法（webpack 打包后仍是属性名）
+  if (
+    /\bgetMediaSource\s*[:(=]/.test(code) ||
+    (/\bplatform\s*[:=]/.test(code) &&
+      /\b(getLyric|getMusicInfo|getAlbumInfo|getPlaylistInfo|supportedSearchType)\b/.test(code))
+  ) {
+    return 'musicfree'
   }
 
   // 洛雪：JSDoc 头 或 lx 运行时特征

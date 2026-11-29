@@ -11,6 +11,8 @@
 // 用法：
 //   node scripts/verify-native.mjs            # 诊断模式：只报告，不因缺失而失败
 //   node scripts/verify-native.mjs --strict   # 严格模式：任何缺失/导出不符即退出码 1
+//   REQUIRE_RUBBERBAND=1 node scripts/verify-native.mjs --strict
+//                                             # 额外校验 audio_napi 编入了 Rubber Band
 //
 // Windows 上默认即为严格模式（原生模块是音频输出与媒体控制的必要依赖）。
 
@@ -34,8 +36,9 @@ const strict = process.argv.includes('--strict') || isWindows
 const EXPECTED = [
   {
     file: 'audio_napi.node',
-    label: 'WASAPI / 解码引擎',
-    exports: ['WasapiOutputEngine', 'AudioEngine'],
+    label: 'WASAPI 引擎（v2）',
+    exports: ['WasapiEngineV2'],
+    optionalExports: ['getSystemVolume', 'getVersion', 'getAudioEngineFeatures'],
     exportMode: 'all'
   },
   {
@@ -100,6 +103,26 @@ for (const spec of EXPECTED) {
   if (!satisfied) {
     exportErrors.push({ spec, filePath, absent, keys })
     continue
+  }
+
+  // automix 的 Rubber Band 是原生构建能力：编译失败时 build-native.ps1 只告警并
+  // 沿用旧 .node，因此必须在严格校验里确认能力标记为真，否则 CI 会静默发布无变速版本。
+  if (spec.file === 'audio_napi.node' && strict && process.env.REQUIRE_RUBBERBAND === '1') {
+    let features
+    try {
+      features = typeof mod.getAudioEngineFeatures === 'function' ? mod.getAudioEngineFeatures() : null
+    } catch {
+      features = null
+    }
+    if (features?.rubberband !== true) {
+      exportErrors.push({
+        spec,
+        filePath,
+        absent: ['rubberband=1'],
+        keys: [...keys, `rubberband=${String(features?.rubberband)}`]
+      })
+      continue
+    }
   }
 
   const optionalAbsent = (spec.optionalExports ?? []).filter(

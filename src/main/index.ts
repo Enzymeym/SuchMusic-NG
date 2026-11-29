@@ -14,7 +14,6 @@ import { registerDesktopLyricHandlers } from './ipc/desktopLyric'
 import { registerTaskbarControlHandlers } from './ipc/taskbarControl'
 import { createTray } from './tray'
 import { registerAudioEngineHandlers } from './services/audioEngineService'
-import { registerWasapiHandlers } from './services/wasapiService'
 import { registerUpdateHandlers } from './ipc/update'
 import { registerPluginV2Handlers } from './ipc/pluginV2'
 import { initPluginV2 } from './services/pluginV2'
@@ -23,6 +22,7 @@ import { loadAllSavedSourcePlugins } from './services/pluginSource'
 import { registerLyricHandlers } from './services/lyricService'
 import { registerNeteaseHandlers } from './services/neteaseService'
 import { registerLibraryHandlers } from './ipc/library'
+import { registerAlbumTransitionHandlers } from './ipc/albumTransition'
 import { attachCoverProtocol, registerCoverScheme } from './services/library/coverProtocol'
 import { closeLibrary, openLibrary } from './services/library/db'
 import { mainMemoryMonitor } from './utils/memoryMonitor'
@@ -231,11 +231,11 @@ app.whenReady().then(() => {
   openLibrary()
   attachCoverProtocol()
   registerLibraryHandlers()
+  registerAlbumTransitionHandlers()
   registerSystemHandlers()
   registerDesktopLyricHandlers()
   registerTaskbarControlHandlers()
   registerAudioEngineHandlers()
-  registerWasapiHandlers()
   registerUpdateHandlers()
   registerLyricHandlers()
   registerNeteaseHandlers()

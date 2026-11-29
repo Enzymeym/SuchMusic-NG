@@ -19,6 +19,7 @@ import type {
   PicResult,
   ResolveRequest,
   SearchRequest,
+  SourcePluginKind,
   SourceTrack
 } from './pluginSource/types'
 import type { ResolveDispatchResult } from './pluginSource/registry'
@@ -71,11 +72,13 @@ function parseV2Key(key: string): { pluginId: string; sourceKey: string } | null
   return { pluginId: rest.slice(0, idx), sourceKey: rest.slice(idx + 1) }
 }
 
-/** 解析 `ceru:<pluginId>:<providerId>` / `lx:<pluginId>:<sourceKey>` 形式的 key */
-function parseLegacyKey(key: string): { kind: 'lx' | 'ceru'; pluginId: string; sourceKey: string } | null {
-  const m = /^(lx|ceru):([^:]+):(.+)$/.exec(key)
+/** 解析 `ceru:<pluginId>:<providerId>` / `lx:<pluginId>:<sourceKey>` 等旧生态 key */
+function parseLegacyKey(
+  key: string
+): { kind: SourcePluginKind; pluginId: string; sourceKey: string } | null {
+  const m = /^(lx|ceru|ceru3|musicfree):([^:]+):(.+)$/.exec(key)
   if (!m) return null
-  return { kind: m[1] as 'lx' | 'ceru', pluginId: m[2], sourceKey: m[3] }
+  return { kind: m[1] as SourcePluginKind, pluginId: m[2], sourceKey: m[3] }
 }
 
 export class PluginRouter {
@@ -279,12 +282,13 @@ export function createLegacyBackend(): SourceBackend {
             kind: info.kind,
             pluginId: info.id,
             sourceKey: cap.key,
-            providerId: info.kind === 'ceru' ? cap.key : undefined,
+            providerId: info.kind === 'lx' ? undefined : cap.key,
             label: cap.name || cap.key,
             pluginName: info.name,
             qualities: cap.qualities ?? [],
             enabled: info.enabled,
-            state: info.state === 'running' ? 'running' : info.state === 'error' ? 'error' : 'disabled'
+            state:
+              info.state === 'running' ? 'running' : info.state === 'error' ? 'error' : 'disabled'
           })
         }
       }

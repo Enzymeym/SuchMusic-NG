@@ -1,4 +1,5 @@
 import { usePlayerStore } from '../stores/playerStore'
+import { useSettingsStore } from '../stores/settingsStore'
 import { webAudioOutputEngine } from '../audio/web-audio-engine'
 import { audioEngine } from '../audio/audio-engine'
 import { isWebAudioMode } from './audioOutputModeManager'
@@ -32,7 +33,7 @@ export class AudioPlayerManager {
    */
   static async play(options: PlayAudioOptions): Promise<void> {
     const prev = this.playQueue.catch(() => {})
-    return this.playQueue = prev.then(() => this.handleAudio(options, true))
+    return (this.playQueue = prev.then(() => this.handleAudio(options, true)))
   }
 
   /**
@@ -40,7 +41,7 @@ export class AudioPlayerManager {
    */
   static async load(options: PlayAudioOptions): Promise<void> {
     const prev = this.playQueue.catch(() => {})
-    return this.playQueue = prev.then(() => this.handleAudio(options, false))
+    return (this.playQueue = prev.then(() => this.handleAudio(options, false)))
   }
 
   private static async handleAudio(options: PlayAudioOptions, autoPlay: boolean): Promise<void> {
@@ -54,11 +55,11 @@ export class AudioPlayerManager {
 
     const vol = volume ?? playerStore.volume
 
-    // 智能过渡（Automix）只在 Web Audio 模式生效：它依赖双音源交叉淡化
-    // （sourceA/sourceB + AudioParam 精确排程），WASAPI 输出没有这个能力。
-    // 因此 WASAPI 下统一走「即时停止旧曲 → 加载新曲 → 播放」的硬切，
-    // 不做顺序淡入淡出，避免切歌出现数秒空白、也避免出现"自动过渡"的听感。
-    await audioEngine.stop()
+    // 切歌前先让旧曲淡出再停（并取消可能仍在收尾的交叉淡化）。
+    // 智能过渡在两种模式下都由 transition-controller 负责：Web Audio 走双
+    // AudioBufferSource，WASAPI 走原生双槽；这里只处理「硬切」这条路径，
+    // 但保留淡出淡入，避免非智能过渡态切歌时出现突兀的硬切。
+    await audioEngine.stopWithFade()
     await audioEngine.setVolume(vol)
 
     // 清理上一首通过 URL 下载的临时文件
@@ -116,9 +117,18 @@ export class AudioPlayerManager {
       return
     }
 
-    // ====== WASAPI 模式（Rust 引擎路径，不支持自动过渡）======
+    // ====== WASAPI 模式（Rust 引擎路径）======
     console.log(`[AudioPlayerManager] ${autoPlay ? 'Playing' : 'Loading'} from:`, targetPath)
     const loadResult = await api.load(targetPath)
+
+    // 应用持久化的播放速度：原生变速是解码期重采样，只在换曲时生效，
+    // 新载入的曲目必须重新下发。**即使倍速是 1.0 也要下发**（原生侧会比较
+    // 当前值后早退，没有额外开销）：否则原生引擎若因上一次切歌/淡化停在别的
+    // stretch 上，界面显示 1.0x、实际却按另一倍速播，用户只会觉得「速度不对」。
+    const rate = useSettingsStore().playback.playbackRate
+    if (Number.isFinite(rate)) {
+      await audioEngine.setPlaybackRate(rate)
+    }
 
     // 使用解码器返回的真实时长更新 store，确保 seek 位置准确（元数据时长可能与实际不符）
     if (loadResult?.trackInfo?.durationMs && playerStore.currentSong) {
@@ -128,6 +138,8 @@ export class AudioPlayerManager {
     if (autoPlay) {
       await api.play()
       playerStore.setPlaying(true)
+      // 非智能过渡态：新曲从静音平滑淡入（旧曲已在 stopWithFade 中淡出）
+      void audioEngine.fadeIn()
     }
   }
 
@@ -150,7 +162,9 @@ export class AudioPlayerManager {
       console.error('[AudioPlayerManager] Web Audio: read failed', readResult?.error)
       return
     }
-    console.log(`[AudioPlayerManager] Web Audio: file read ${(readResult.data?.byteLength ?? 0) / 1024 / 1024} MB`)
+    console.log(
+      `[AudioPlayerManager] Web Audio: file read ${(readResult.data?.byteLength ?? 0) / 1024 / 1024} MB`
+    )
 
     // 2. 浏览器原生解码（异步，硬件加速，极快）
     // 直接传递原始 ArrayBuffer 给解码器，无需 .slice() 创建副本
@@ -164,7 +178,9 @@ export class AudioPlayerManager {
       console.error('[AudioPlayerManager] Web Audio: decode failed')
       return
     }
-    console.log(`[AudioPlayerManager] Web Audio: decoded ${webAudioOutputEngine.sampleRate}Hz ${webAudioOutputEngine.channels}ch ${webAudioOutputEngine.getDurationMs()}ms`)
+    console.log(
+      `[AudioPlayerManager] Web Audio: decoded ${webAudioOutputEngine.sampleRate}Hz ${webAudioOutputEngine.channels}ch ${webAudioOutputEngine.getDurationMs()}ms`
+    )
 
     // 用解码结果补齐真实时长（元数据缺失时进度与智能过渡依赖该值）
     if (playerStore.currentSong) {
@@ -174,8 +190,12 @@ export class AudioPlayerManager {
     // 3. 播放（通过 audioEngine 设置音量以应用音量增强）
     await audioEngine.setVolume(volume)
     if (autoPlay) {
-      webAudioOutputEngine.play()
+      // 等起播真正生效再淡入：play() 内部可能 await 挂起的 AudioContext.resume()，
+      // 不等就会在无声期间把包络爬完，起播瞬间已经接近满音量。
+      await webAudioOutputEngine.play()
       playerStore.setPlaying(true)
+      // 非智能过渡态：新曲从静音平滑淡入（旧曲已在 stopWithFade 中淡出）
+      void audioEngine.fadeIn()
     }
   }
 

@@ -421,7 +421,7 @@ const scanMusic = async (): Promise<void> => {
 
 .header {
   display: flex;
-  background-color: #f6f6f6;
+  background-color: var(--tint-page-bg);
   justify-content: space-between;
   align-items: start;
   gap: 4px;

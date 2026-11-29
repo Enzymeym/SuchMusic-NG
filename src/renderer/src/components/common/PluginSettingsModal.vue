@@ -47,8 +47,8 @@ const v2Plugin = computed<V2PluginSummary | null>(
   () => pluginStore.plugins.find((p) => p.id === props.pluginId) ?? null
 )
 
-const sourcePlugin = computed(() =>
-  sourceStore.plugins.find((p) => p.id === props.pluginId) ?? null
+const sourcePlugin = computed(
+  () => sourceStore.plugins.find((p) => p.id === props.pluginId) ?? null
 )
 
 const title = computed(() => v2Plugin.value?.name ?? sourcePlugin.value?.name ?? '插件设置')
@@ -57,11 +57,19 @@ const description = computed(
   () => v2Plugin.value?.description ?? sourcePlugin.value?.description ?? ''
 )
 
-const kindLabel: Record<PluginKind, string> = { v2: '插件', lx: '洛雪', ceru: '澜音' }
+const kindLabel: Record<PluginKind, string> = {
+  v2: '插件',
+  lx: '洛雪',
+  ceru: '澜音',
+  ceru3: '澜音 v3',
+  musicfree: 'MusicFree'
+}
 const kindTagType: Record<PluginKind, 'success' | 'info' | 'warning'> = {
   v2: 'success',
   lx: 'info',
-  ceru: 'warning'
+  ceru: 'warning',
+  ceru3: 'warning',
+  musicfree: 'info'
 }
 
 // ========== v2：声明式设置 ==========
@@ -150,7 +158,17 @@ const QUALITY_LABELS: Record<string, string> = {
   master: '母带'
 }
 
-const QUALITY_ORDER = ['128k', '192k', '320k', 'flac', 'flac24bit', 'hires', 'atmos', 'atmos_plus', 'master']
+const QUALITY_ORDER = [
+  '128k',
+  '192k',
+  '320k',
+  'flac',
+  'flac24bit',
+  'hires',
+  'atmos',
+  'atmos_plus',
+  'master'
+]
 
 function canonical(key?: string): string {
   const raw = (key || '').toLowerCase()
@@ -362,164 +380,177 @@ watch(showLogs, (value) => {
 
       <n-scrollbar class="modal-body-scroll">
         <div class="modal-body">
-        <!-- 停用提示 -->
-        <n-alert v-if="!enabled" type="warning" :bordered="false" class="block">
-          插件已停用，设置不可编辑。启用后可继续配置。
-        </n-alert>
-
-        <!-- v2：声明式表单 -->
-        <template v-if="kind === 'v2'">
-          <div v-if="loading" class="state-block"><n-spin size="small" /> 正在读取设置…</div>
-          <n-alert v-else-if="loadError" type="error" :bordered="false" class="block">
-            {{ loadError }}
+          <!-- 停用提示 -->
+          <n-alert v-if="!enabled" type="warning" :bordered="false" class="block">
+            插件已停用，设置不可编辑。启用后可继续配置。
           </n-alert>
-          <template v-else>
-            <div class="section-label">设置</div>
-            <div v-if="fields.length === 0" class="empty-hint">
-              该插件没有声明可配置项（`such.register({ settings })` 为空）
-            </div>
-            <div v-else class="field-list">
-              <div v-for="field in fields" :key="field.key" class="field">
-                <div class="field-meta">
-                  <div class="field-label">{{ field.label }}</div>
-                  <div v-if="field.description" class="field-desc">{{ field.description }}</div>
-                </div>
-                <div class="field-control">
-                  <n-switch
-                    v-if="field.type === 'switch'"
-                    :value="draft[field.key] ?? field.default"
-                    :disabled="!enabled"
-                    @update:value="(v: boolean) => commit(field.key, v)"
-                  />
-                  <n-input-number
-                    v-else-if="field.type === 'number'"
-                    :value="draft[field.key] ?? field.default"
-                    :min="field.min"
-                    :max="field.max"
-                    :step="field.step"
-                    :disabled="!enabled"
-                    size="small"
-                    style="width: 160px"
-                    @update:value="(v: number | null) => commit(field.key, v ?? 0)"
-                  />
-                  <n-input
-                    v-else-if="field.type === 'text'"
-                    :value="String(draft[field.key] ?? field.default ?? '')"
-                    :type="field.multiline ? 'textarea' : 'text'"
-                    :placeholder="field.placeholder"
-                    :disabled="!enabled"
-                    :rows="field.multiline ? 3 : undefined"
-                    size="small"
-                    @update:value="(v: string) => (draft[field.key] = v)"
-                    @blur="commit(field.key, draft[field.key])"
-                    @keyup.enter="commit(field.key, draft[field.key])"
-                  />
-                  <n-select
-                    v-else-if="field.type === 'select'"
-                    :value="draft[field.key] ?? field.default"
-                    :options="field.options"
-                    :disabled="!enabled"
-                    size="small"
-                    style="width: 200px"
-                    @update:value="(v: string) => commit(field.key, v)"
-                  />
+
+          <!-- v2：声明式表单 -->
+          <template v-if="kind === 'v2'">
+            <div v-if="loading" class="state-block"><n-spin size="small" /> 正在读取设置…</div>
+            <n-alert v-else-if="loadError" type="error" :bordered="false" class="block">
+              {{ loadError }}
+            </n-alert>
+            <template v-else>
+              <div class="section-label">设置</div>
+              <div v-if="fields.length === 0" class="empty-hint">
+                该插件没有声明可配置项（`such.register({ settings })` 为空）
+              </div>
+              <div v-else class="field-list">
+                <div v-for="field in fields" :key="field.key" class="field">
+                  <div class="field-meta">
+                    <div class="field-label">{{ field.label }}</div>
+                    <div v-if="field.description" class="field-desc">{{ field.description }}</div>
+                  </div>
+                  <div class="field-control">
+                    <n-switch
+                      v-if="field.type === 'switch'"
+                      :value="draft[field.key] ?? field.default"
+                      :disabled="!enabled"
+                      @update:value="(v: boolean) => commit(field.key, v)"
+                    />
+                    <n-input-number
+                      v-else-if="field.type === 'number'"
+                      :value="draft[field.key] ?? field.default"
+                      :min="field.min"
+                      :max="field.max"
+                      :step="field.step"
+                      :disabled="!enabled"
+                      size="small"
+                      style="width: 160px"
+                      @update:value="(v: number | null) => commit(field.key, v ?? 0)"
+                    />
+                    <n-input
+                      v-else-if="field.type === 'text'"
+                      :value="String(draft[field.key] ?? field.default ?? '')"
+                      :type="field.multiline ? 'textarea' : 'text'"
+                      :placeholder="field.placeholder"
+                      :disabled="!enabled"
+                      :rows="field.multiline ? 3 : undefined"
+                      size="small"
+                      @update:value="(v: string) => (draft[field.key] = v)"
+                      @blur="commit(field.key, draft[field.key])"
+                      @keyup.enter="commit(field.key, draft[field.key])"
+                    />
+                    <n-select
+                      v-else-if="field.type === 'select'"
+                      :value="draft[field.key] ?? field.default"
+                      :options="field.options"
+                      :disabled="!enabled"
+                      size="small"
+                      style="width: 200px"
+                      @update:value="(v: string) => commit(field.key, v)"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
+            </template>
           </template>
-        </template>
 
-        <!-- 洛雪 / 澜音：音乐源 + 音质 -->
-        <template v-else>
-          <div class="section-label">音乐源</div>
-          <div v-if="!(sourcePlugin?.capabilities?.sources ?? []).length" class="empty-hint">
-            该插件没有声明任何音乐源
-          </div>
-          <div v-else class="chip-row">
-            <button
-              v-for="cap in sourcePlugin?.capabilities?.sources ?? []"
-              :key="cap.key"
-              type="button"
-              class="chip"
-              :class="{ 'chip--on': isSourceOn(cap.key) }"
-              :disabled="!enabled"
-              @click="toggleSource(cap.key, !isSourceOn(cap.key))"
-            >
-              {{ SOURCE_LABELS[canonical(cap.key)] ?? cap.name ?? cap.key }}
-            </button>
-          </div>
-          <p class="hint">全部开启时会记录为「全选」，插件以后新增音乐源会自动生效。</p>
-
-          <div class="section-label">首选音质</div>
-          <n-select
-            :value="sourcePlugin?.settings?.quality ?? ''"
-            :options="qualityOptions"
-            :disabled="!enabled"
-            size="small"
-            style="width: 220px"
-            @update:value="changeQuality"
-          />
-          <p class="hint">播放时优先使用该音质，低于此档位时回退到插件支持的最高档。</p>
-        </template>
-
-        <!-- 插件信息 -->
-        <div class="section-label">插件信息</div>
-        <div class="info-grid">
-          <div class="info-row">
-            <span class="info-key">标识</span>
-            <span class="info-value mono">{{ v2Plugin?.headerId ?? pluginId }}</span>
-          </div>
-          <div v-if="v2Plugin" class="info-row">
-            <span class="info-key">API 级别</span>
-            <span class="info-value">{{ v2Plugin.apiLevel }}</span>
-          </div>
-          <div v-if="v2Plugin?.grants?.length" class="info-row">
-            <span class="info-key">授权</span>
-            <span class="info-value">
-              <n-tag v-for="g in v2Plugin.grants" :key="g" size="tiny" round class="grant-tag">
-                {{ g }}
-              </n-tag>
-            </span>
-          </div>
-          <div v-if="v2Plugin?.sources?.length" class="info-row">
-            <span class="info-key">音源</span>
-            <span class="info-value">
-              {{ v2Plugin.sources.map((s) => s.name).join(' / ') }}
-            </span>
-          </div>
-          <div v-if="v2Plugin?.author ?? sourcePlugin?.author" class="info-row">
-            <span class="info-key">作者</span>
-            <span class="info-value">{{ v2Plugin?.author ?? sourcePlugin?.author }}</span>
-          </div>
-          <div v-if="v2Plugin?.filePath ?? sourcePlugin?.filePath" class="info-row">
-            <span class="info-key">文件</span>
-            <span class="info-value mono ellipsis" :title="v2Plugin?.filePath ?? sourcePlugin?.filePath">
-              {{ v2Plugin?.filePath ?? sourcePlugin?.filePath }}
-            </span>
-          </div>
-        </div>
-
-        <!-- 日志（仅 v2） -->
-        <template v-if="kind === 'v2'">
-          <div class="section-label section-label--row">
-            <button type="button" class="link-btn" @click="showLogs = !showLogs">
-              {{ showLogs ? '收起日志' : '查看日志' }}
-            </button>
-            <button v-if="showLogs && logs.length" type="button" class="link-btn" @click="clearLogs">
-              清空
-            </button>
-          </div>
-          <n-scrollbar v-if="showLogs" class="log-scroll">
-            <div class="log-box">
-              <div v-if="logsLoading" class="log-empty">读取中…</div>
-              <div v-else-if="logs.length === 0" class="log-empty">暂无日志</div>
-              <div v-for="(entry, i) in logs" :key="i" class="log-line" :class="`log-${entry.level}`">
-                <span class="log-time">{{ new Date(entry.t).toLocaleTimeString() }}</span>
-                <span class="log-text">{{ entry.message }}</span>
-              </div>
+          <!-- 洛雪 / 澜音：音乐源 + 音质 -->
+          <template v-else>
+            <div class="section-label">音乐源</div>
+            <div v-if="!(sourcePlugin?.capabilities?.sources ?? []).length" class="empty-hint">
+              该插件没有声明任何音乐源
             </div>
-          </n-scrollbar>
-        </template>
+            <div v-else class="chip-row">
+              <button
+                v-for="cap in sourcePlugin?.capabilities?.sources ?? []"
+                :key="cap.key"
+                type="button"
+                class="chip"
+                :class="{ 'chip--on': isSourceOn(cap.key) }"
+                :disabled="!enabled"
+                @click="toggleSource(cap.key, !isSourceOn(cap.key))"
+              >
+                {{ SOURCE_LABELS[canonical(cap.key)] ?? cap.name ?? cap.key }}
+              </button>
+            </div>
+            <p class="hint">全部开启时会记录为「全选」，插件以后新增音乐源会自动生效。</p>
+
+            <div class="section-label">首选音质</div>
+            <n-select
+              :value="sourcePlugin?.settings?.quality ?? ''"
+              :options="qualityOptions"
+              :disabled="!enabled"
+              size="small"
+              style="width: 220px"
+              @update:value="changeQuality"
+            />
+            <p class="hint">播放时优先使用该音质，低于此档位时回退到插件支持的最高档。</p>
+          </template>
+
+          <!-- 插件信息 -->
+          <div class="section-label">插件信息</div>
+          <div class="info-grid">
+            <div class="info-row">
+              <span class="info-key">标识</span>
+              <span class="info-value mono">{{ v2Plugin?.headerId ?? pluginId }}</span>
+            </div>
+            <div v-if="v2Plugin" class="info-row">
+              <span class="info-key">API 级别</span>
+              <span class="info-value">{{ v2Plugin.apiLevel }}</span>
+            </div>
+            <div v-if="v2Plugin?.grants?.length" class="info-row">
+              <span class="info-key">授权</span>
+              <span class="info-value">
+                <n-tag v-for="g in v2Plugin.grants" :key="g" size="tiny" round class="grant-tag">
+                  {{ g }}
+                </n-tag>
+              </span>
+            </div>
+            <div v-if="v2Plugin?.sources?.length" class="info-row">
+              <span class="info-key">音源</span>
+              <span class="info-value">
+                {{ v2Plugin.sources.map((s) => s.name).join(' / ') }}
+              </span>
+            </div>
+            <div v-if="v2Plugin?.author ?? sourcePlugin?.author" class="info-row">
+              <span class="info-key">作者</span>
+              <span class="info-value">{{ v2Plugin?.author ?? sourcePlugin?.author }}</span>
+            </div>
+            <div v-if="v2Plugin?.filePath ?? sourcePlugin?.filePath" class="info-row">
+              <span class="info-key">文件</span>
+              <span
+                class="info-value mono ellipsis"
+                :title="v2Plugin?.filePath ?? sourcePlugin?.filePath"
+              >
+                {{ v2Plugin?.filePath ?? sourcePlugin?.filePath }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 日志（仅 v2） -->
+          <template v-if="kind === 'v2'">
+            <div class="section-label section-label--row">
+              <button type="button" class="link-btn" @click="showLogs = !showLogs">
+                {{ showLogs ? '收起日志' : '查看日志' }}
+              </button>
+              <button
+                v-if="showLogs && logs.length"
+                type="button"
+                class="link-btn"
+                @click="clearLogs"
+              >
+                清空
+              </button>
+            </div>
+            <n-scrollbar v-if="showLogs" class="log-scroll">
+              <div class="log-box">
+                <div v-if="logsLoading" class="log-empty">读取中…</div>
+                <div v-else-if="logs.length === 0" class="log-empty">暂无日志</div>
+                <div
+                  v-for="(entry, i) in logs"
+                  :key="i"
+                  class="log-line"
+                  :class="`log-${entry.level}`"
+                >
+                  <span class="log-time">{{ new Date(entry.t).toLocaleTimeString() }}</span>
+                  <span class="log-text">{{ entry.message }}</span>
+                </div>
+              </div>
+            </n-scrollbar>
+          </template>
         </div>
       </n-scrollbar>
 
@@ -640,7 +671,9 @@ watch(showLogs, (value) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 0.16s ease, color 0.16s ease;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .close-btn:hover {

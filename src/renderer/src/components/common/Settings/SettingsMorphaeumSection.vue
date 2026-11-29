@@ -1,24 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NCard, NSwitch, NSelect, NSlider, NAlert } from 'naive-ui'
-import { useSettingsStore } from '../../../stores/settingsStore'
 import { usePlayerStore } from '../../../stores/playerStore'
 import { useVolumeBalanceStore } from '../../../stores/volumeBalanceStore'
 import { useLocalMusicStore } from '../../../stores/localMusicStore'
 import { isWebAudioMode } from '../../../utils/audioOutputModeManager'
 
-// 使用设置仓库，驱动播放设置选项
-const settingsStore = useSettingsStore()
 const playerStore = usePlayerStore()
 const volumeBalance = useVolumeBalanceStore()
 const localMusicStore = useLocalMusicStore()
 
 /**
- * 智能过渡是否可用：仅 Web Audio 输出支持。
- * WASAPI 输出没有双音源交叉淡化能力，切歌一律硬切，因此这里禁用开关并给出说明，
- * 避免用户开了开关却完全听不到过渡（也避免误以为功能失效）。
+ * 智能过渡是否可用：两种输出后端都支持交叉淡化。
+ * - Web Audio：双 AudioBufferSourceNode 在渲染线程混音；
+ * - WASAPI：原生引擎双槽在设备回调内逐样本混音。
+ * 差别只在分析能力（见 isFullTransitionSupported），不影响开关本身。
  */
-const transitionAvailable = computed(() => isWebAudioMode())
+const transitionAvailable = computed(() => true)
 
 // 过渡效果类型选项（两首歌之间统一为同时淡入淡出的交叉淡化）
 const transitionTypeOptions = [
@@ -58,10 +56,8 @@ const analyzeStatus = computed(() => {
   return `已分析 ${analyzedCount.value} / ${totalLocalCount.value} 首，剩余歌曲会在后台自动分析`
 })
 
-// 当前输出模式是否支持完整智能过渡（仅 Web Audio 支持交叉淡化/智能过渡）
-const isFullTransitionSupported = computed(
-  () => settingsStore.playback.audioOutputMode === 'webaudio'
-)
+// 当前输出模式是否支持完整的节拍/变速对齐（仅 Web Audio 拿得到整曲 PCM 分析）
+const isFullTransitionSupported = computed(() => isWebAudioMode())
 
 const props = defineProps<{
   settingItemBgColor: string
@@ -118,13 +114,9 @@ const props = defineProps<{
             @update:value="playerStore.setTransitionEnabled($event)"
           />
           <span class="time-text">
-            {{ !transitionAvailable ? '不支持' : playerStore.transitionEnabled ? '已启用' : '已关闭' }}
+            {{ playerStore.transitionEnabled ? '已启用' : '已关闭' }}
           </span>
         </div>
-        <n-alert v-if="!transitionAvailable" type="info" :bordered="false" style="width: 100%">
-          当前为 WASAPI 输出模式，音频引擎不支持双音源交叉淡化，切歌会直接硬切。
-          如需智能过渡，请在「播放设置 → 音频输出模式」中切换为 Web Audio。
-        </n-alert>
         <div v-if="transitionAvailable && playerStore.transitionEnabled" style="width: 100%">
           <div class="setting-row">
             <div class="setting-label">
@@ -200,11 +192,11 @@ const props = defineProps<{
             />
           </div>
 
-          <!-- WASAPI 模式限制提示 -->
+          <!-- WASAPI 能力提示：交叉淡化可用，但缺少整曲结尾分析 -->
           <n-alert v-if="!isFullTransitionSupported" type="info" style="margin-top: 12px">
-            当前为 Windows 音频会话 API 输出模式，智能过渡将使用顺序淡入淡出
-            （先淡出当前曲，再淡入下一曲）。完整的「智能过渡 / 交叉淡化」效果需切换到
-            <strong>Web Audio</strong> 模式。
+            当前为 <strong>Windows 音频会话 API</strong>（WASAPI）输出：交叉淡化由原生引擎
+            双槽完成。由于无法读取当前曲的整曲 PCM，节拍对齐与变速对齐不生效，
+            过渡点按曲尾固定时长计算（仍会使用下一曲的落点与拍网格）。
           </n-alert>
         </div>
       </div>

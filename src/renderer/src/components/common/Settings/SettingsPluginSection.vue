@@ -2,7 +2,7 @@
 /**
  * 插件管理（设置页）
  *
- * 三种插件（v2 / 洛雪 / 澜音）合并成一个列表：
+ * 各生态插件（v2 / 洛雪 / 澜音 / MusicFree）合并成一个列表：
  * - 列表只做「安装 / 启停 / 移除 / 打开设置」，不再内嵌任何插件自绘界面。
  * - 所有配置都在独立的设置模态框（`PluginSettingsModal`）里完成，
  *   v2 插件渲染自己声明的 `settings` schema，洛雪/澜音渲染音乐源开关 + 音质。
@@ -48,7 +48,13 @@ interface UnifiedItem {
   settingCount: number
 }
 
-const kindLabel: Record<PluginKind, string> = { v2: '插件', lx: '洛雪', ceru: '澜音' }
+const kindLabel: Record<PluginKind, string> = {
+  v2: '插件',
+  lx: '洛雪',
+  ceru: '澜音',
+  ceru3: '澜音 v3',
+  musicfree: 'MusicFree'
+}
 
 const SOURCE_LABELS: Record<string, string> = {
   tx: 'QQ音乐',
@@ -206,7 +212,14 @@ const visibleItems = computed<UnifiedItem[]>(() => {
     if (filter.value === 'v2' && item.kind !== 'v2') return false
     if (filter.value === 'source' && item.kind === 'v2') return false
     if (!kw) return true
-    const text = [item.name, item.author, item.description, item.id, item.capability, kindLabel[item.kind]]
+    const text = [
+      item.name,
+      item.author,
+      item.description,
+      item.id,
+      item.capability,
+      kindLabel[item.kind]
+    ]
       .filter(Boolean)
       .join(' ')
       .toLowerCase()
@@ -221,7 +234,7 @@ const listEmpty = computed(() => visibleItems.value.length === 0)
 
 const adding = ref(false)
 
-/** 统一导入：主进程按脚本头自动识别 v2 / 洛雪 / 澜音 */
+/** 统一导入：主进程按脚本头自动识别 v2 / 洛雪 / 澜音 / MusicFree */
 async function handleImport(): Promise<void> {
   adding.value = true
   try {
@@ -232,9 +245,10 @@ async function handleImport(): Promise<void> {
     if (res.kind === 'v2') {
       message.success('插件已安装')
     } else {
-      // 洛雪 / 澜音由音源注册表接管，重新拉一次列表
+      // 洛雪 / 澜音 / MusicFree 由音源注册表接管，重新拉一次列表
       await sourceStore.refresh()
-      message.success(`已导入${res.kind === 'lx' ? '洛雪' : '澜音'}音源插件`)
+      const label = res.kind && res.kind in kindLabel ? kindLabel[res.kind as PluginKind] : ''
+      message.success(`已导入${label}音源插件`)
     }
     pluginStore.clearNotification()
   } finally {
@@ -401,7 +415,7 @@ onMounted(() => {
       </div>
       <p class="plugin-empty-title">暂无插件</p>
       <p class="plugin-empty-desc">
-        选择插件脚本文件导入，支持 v2 插件、洛雪（LX）与澜音（Ceru）音源插件
+        选择插件脚本文件导入，支持 v2 插件、洛雪（LX）、澜音（Ceru v2 / v3）与 MusicFree 音源插件
       </p>
       <div class="plugin-empty-actions">
         <n-button type="primary" size="medium" :loading="adding" @click="handleImport">
@@ -491,7 +505,13 @@ onMounted(() => {
 
             <n-tooltip placement="top" :show-arrow="false">
               <template #trigger>
-                <n-button class="icon-action" quaternary circle size="small" @click="openSettings(item)">
+                <n-button
+                  class="icon-action"
+                  quaternary
+                  circle
+                  size="small"
+                  @click="openSettings(item)"
+                >
                   <i class="mgc_settings_3_line"></i>
                 </n-button>
               </template>
@@ -549,9 +569,7 @@ onMounted(() => {
           </div>
           <p class="confirm-detail">{{ op.detail }}</p>
         </div>
-        <p class="confirm-hint">
-          「执行程序 / 读写文件」类操作只应在你信任该插件时允许。
-        </p>
+        <p class="confirm-hint">「执行程序 / 读写文件」类操作只应在你信任该插件时允许。</p>
       </div>
     </n-modal>
   </div>

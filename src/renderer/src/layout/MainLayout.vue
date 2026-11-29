@@ -153,15 +153,12 @@ onUnmounted(() => {
 
 .middle-layout {
   flex: 1;
-  background-color: #F6F6F6 !important;
+  /* --tint-bg 默认值即原浅色 #f6f6f6 / 深色近黑，开启全局着色后由封面取色接管。
+     背景保持纯色：封面模糊 / 渐变装饰层（详情页 hero 等）不参与着色 */
+  background-color: var(--tint-bg) !important;
   overflow: hidden;
   /* Ensure scroll stays within content */
   z-index: 1;
-}
-
-/* 深色模式下 middle-layout 使用与 body 相同的背景色 */
-html[data-theme='dark'] .middle-layout {
-  background-color: #101014 !important;
 }
 
 .sidebar {
@@ -253,7 +250,7 @@ html[data-theme='dark'] .header {
 }
 
 .footer {
-  background-color: #fff;
+  background-color: var(--tint-surface);
   border: none;
   z-index: 100;
   /* Raise above middle-layout so progress bar overflow is visible */

@@ -117,7 +117,7 @@ watch(albums, (list) => {
 /* Header */
 .header {
   display: flex;
-  background-color: #F6F6F6;
+  background-color: var(--tint-page-bg);
   justify-content: space-between;
   align-items: center;
   margin-top: 8px;

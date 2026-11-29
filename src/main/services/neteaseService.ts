@@ -788,6 +788,160 @@ async function getRecommendPlaylists(limit = 12): Promise<NeteasePlaylistSummary
   }
 }
 
+// ==================== 首页扩展板块（新歌速递 / 榜单 / 热门歌手） ====================
+
+/** 新歌速递条目（/personalized/newsong）：外层给封面，内层 song 是搜索接口那套字段 */
+interface WyNewSongItem {
+  id?: number
+  name?: string
+  picUrl?: string
+  song?: WyRawSong
+}
+
+/** 新歌速递接口响应 */
+interface WyNewSongsResponse {
+  code: number
+  result?: WyNewSongItem[]
+}
+
+/** 榜单摘要（供首页榜单卡片使用） */
+export interface NeteaseToplistSummary {
+  id: number
+  name: string
+  cover: string
+  updateFrequency: string
+  playCount: number
+}
+
+/** 榜单详情接口响应（/toplist/detail，tracks 已被服务端裁掉，不参与展示） */
+interface WyToplistDetailResponse {
+  code: number
+  list?: {
+    id?: number
+    name?: string
+    coverImgUrl?: string
+    updateFrequency?: string
+    playCount?: number
+  }[]
+}
+
+/** 热门歌手摘要（首页歌手入口） */
+export interface NeteaseArtistSummary {
+  id: number
+  name: string
+  avatar: string
+  albumSize: number
+}
+
+/** 热门歌手接口响应（/top/artists） */
+interface WyTopArtistsResponse {
+  code: number
+  artists?: { id?: number; name?: string; picUrl?: string; albumSize?: number }[]
+}
+
+/**
+ * 拉取「新歌速递」（/personalized/newsong，未登录也可用）
+ * @param limit 数量上限（接口最大 30）
+ */
+async function getNewSongs(limit = 12): Promise<NeteaseSong[]> {
+  const size = Math.min(Math.max(limit, 1), 30)
+  try {
+    const resp = await netFetch(
+      `${API_BASE}/personalized/newsong?limit=${size}`,
+      activeAccount()?.cookie
+    )
+    if (!resp.ok) {
+      console.error(`[neteaseService] HTTP ${resp.status} fetching new songs`)
+      return []
+    }
+    const data: WyNewSongsResponse = await resp.json()
+    if (data.code !== 200) {
+      console.error(`[neteaseService] API error code ${data.code} fetching new songs`)
+      return []
+    }
+    return (data.result || [])
+      .filter((item) => !!item?.song?.id)
+      .map((item) => {
+        const song = normalizeSong(item.song as WyRawSong)
+        // 新歌条目的外层 picUrl 是标准封面，内层 album 偶尔缺失，按需兜底
+        if (!song.al.picUrl) song.al.picUrl = toSecureUrl(item.picUrl)
+        return song
+      })
+  } catch (e) {
+    console.error('[neteaseService] Failed to fetch new songs:', e)
+    return []
+  }
+}
+
+/**
+ * 拉取「网易云榜单」列表（/toplist/detail）
+ *
+ * 该接口返回的 tracks 为空，首页卡片只展示名称/封面/更新频率/播放量，
+ * 点击后再按歌单 ID 拉曲目，避免首页一次性拉多张榜单的全部歌曲。
+ * @param limit 数量上限
+ */
+async function getToplists(limit = 6): Promise<NeteaseToplistSummary[]> {
+  try {
+    const resp = await netFetch(`${API_BASE}/toplist/detail`, activeAccount()?.cookie)
+    if (!resp.ok) {
+      console.error(`[neteaseService] HTTP ${resp.status} fetching toplists`)
+      return []
+    }
+    const data: WyToplistDetailResponse = await resp.json()
+    if (data.code !== 200) {
+      console.error(`[neteaseService] API error code ${data.code} fetching toplists`)
+      return []
+    }
+    return (data.list || [])
+      .map((item) => ({
+        id: Number(item.id) || 0,
+        name: item.name || '未命名榜单',
+        cover: toSecureUrl(item.coverImgUrl),
+        updateFrequency: item.updateFrequency || '',
+        playCount: Number(item.playCount) || 0
+      }))
+      .filter((item) => item.id > 0)
+      .slice(0, Math.max(limit, 1))
+  } catch (e) {
+    console.error('[neteaseService] Failed to fetch toplists:', e)
+    return []
+  }
+}
+
+/**
+ * 拉取「热门歌手」（/top/artists）
+ * @param limit 数量上限（接口最大 100）
+ */
+async function getTopArtists(limit = 12): Promise<NeteaseArtistSummary[]> {
+  const size = Math.min(Math.max(limit, 1), 100)
+  try {
+    const resp = await netFetch(
+      `${API_BASE}/top/artists?limit=${size}&offset=0`,
+      activeAccount()?.cookie
+    )
+    if (!resp.ok) {
+      console.error(`[neteaseService] HTTP ${resp.status} fetching top artists`)
+      return []
+    }
+    const data: WyTopArtistsResponse = await resp.json()
+    if (data.code !== 200) {
+      console.error(`[neteaseService] API error code ${data.code} fetching top artists`)
+      return []
+    }
+    return (data.artists || [])
+      .map((item) => ({
+        id: Number(item.id) || 0,
+        name: item.name || '未知歌手',
+        avatar: toSecureUrl(item.picUrl),
+        albumSize: Number(item.albumSize) || 0
+      }))
+      .filter((item) => item.id > 0)
+  } catch (e) {
+    console.error('[neteaseService] Failed to fetch top artists:', e)
+    return []
+  }
+}
+
 // ==================== 登录状态与多账号管理 ====================
 
 /** 网易云登录用户信息（渲染层展示用，含 VIP 与等级） */
@@ -1586,5 +1740,17 @@ export function registerNeteaseHandlers(): void {
 
   ipcMain.handle('netease:album-tracks', async (_event, id: number) => {
     return getAlbumTracks(Number(id))
+  })
+
+  ipcMain.handle('netease:new-songs', async (_event, limit = 12) => {
+    return getNewSongs(Number(limit) || 12)
+  })
+
+  ipcMain.handle('netease:toplists', async (_event, limit = 6) => {
+    return getToplists(Number(limit) || 6)
+  })
+
+  ipcMain.handle('netease:top-artists', async (_event, limit = 12) => {
+    return getTopArtists(Number(limit) || 12)
   })
 }

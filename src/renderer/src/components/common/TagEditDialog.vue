@@ -79,13 +79,13 @@
                 style="
                   width: 180px;
                   height: 180px;
-                  background-color: #f3f4f6;
+                  background-color: var(--tint-surface-sunken);
                   border-radius: 8px;
                   overflow: hidden;
                   display: flex;
                   align-items: center;
                   justify-content: center;
-                  border: 1px solid #e5e7eb;
+                  border: 1px solid var(--tint-border);
                   position: relative;
                 "
               >

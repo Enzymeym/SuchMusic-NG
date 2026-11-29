@@ -188,6 +188,11 @@ interface ThanksItem {
 
 const thanksList = ref<ThanksItem[]>([
   {
+    name: 'LeoLeeYM',
+    desc: '提供了 API 云服务器',
+    avatar: 'https://q1.qlogo.cn/g?b=qq&nk=1059872990&s=640'
+  },
+  {
     name: 'PYLXU',
     desc: 'BUG敏感肌），有非同寻常的找BUG体质',
     avatar: 'http://q.qlogo.cn/headimg_dl?dst_uin=753307914&spec=640&img_type=jpg',

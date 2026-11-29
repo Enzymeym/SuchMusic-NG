@@ -1,5 +1,10 @@
-import { ref, watch } from 'vue'
-import { extractImageColorsCached, getAdaptiveTextColor } from '../utils/imageColors'
+import { computed, ref, watch } from 'vue'
+import {
+  ensureReadableAccent,
+  extractImageColorsCached,
+  getAdaptiveTextColor,
+  type AccentButtonPalette
+} from '../utils/imageColors'
 import { useAutoNaiveTheme } from '../themes/autoNaiveTheme'
 import defaultCover from '@renderer/assets/default-cover.png'
 
@@ -18,6 +23,12 @@ export function usePlaylistTheme(coverUrl: () => string) {
 
   /** 封面文字颜色，用于全尺寸模式下标题/描述等覆盖在封面上的文字 */
   const textColor = ref<'black' | 'white'>(isDark.value ? 'white' : 'black')
+
+  /**
+   * 按钮配色：由 accentColor 派生，保证与前景文字的对比度 ≥ 4.5。
+   * 主色本身不必可读（封面主色可能过亮/过灰），实心按钮统一用它。
+   */
+  const accentPalette = computed<AccentButtonPalette>(() => ensureReadableAccent(accentColor.value))
 
   /** 上一次提取的封面 URL，避免重复提取 */
   let lastCoverUrl = ''
@@ -95,6 +106,7 @@ export function usePlaylistTheme(coverUrl: () => string) {
 
   return {
     accentColor,
+    accentPalette,
     textColor
   }
 }

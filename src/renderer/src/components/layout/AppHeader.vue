@@ -1006,7 +1006,7 @@ html[data-theme='dark'] .app-header.is-transparent .window-controls .nav-btn {
   /* 移除强制背景，让 naive-ui 默认样式或主题变量生效 */
   width: 240px;
   height: 38px;
-  background-color: rgb(231, 230, 230); /* 确保外层容器透明，不干扰内部 n-input */
+  background-color: var(--tint-surface-muted); /* 确保外层容器透明，不干扰内部 n-input */
   backdrop-filter: none;
   box-shadow: none;
   border: none;
@@ -1170,7 +1170,7 @@ html[data-theme='dark']
   width: 100%;
   aspect-ratio: 1;
   border-radius: 8px;
-  background-color: rgba(128, 128, 128, 0.1);
+  background-color: var(--tint-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1212,6 +1212,8 @@ html[data-theme='dark']
 .search-suggestions {
   max-height: 400px;
   overflow-y: auto;
+  /* 预留滚动条占位：粗细固定，出现/消失时内容不横移 */
+  scrollbar-gutter: stable;
 }
 
 
@@ -1242,7 +1244,7 @@ html[data-theme='dark']
 
 .history-clear:hover {
   color: #d03050;
-  background-color: rgba(128, 128, 128, 0.14);
+  background-color: var(--tint-overlay-hover);
 }
 
 /* 历史条目：chip 布局，比图标行紧凑，不与下面的热搜榜抢高度 */
@@ -1260,7 +1262,7 @@ html[data-theme='dark']
   max-width: 100%;
   padding: 3px 3px 3px 11px;
   border-radius: 999px;
-  background-color: rgba(128, 128, 128, 0.12);
+  background-color: var(--tint-overlay);
   color: var(--n-text-color);
   font-size: 13px;
   line-height: 1.6;
@@ -1355,7 +1357,7 @@ html[data-theme='dark'] .suggestion-item:hover {
   width: 40px;
   height: 40px;
   border-radius: 6px;
-  background-color: rgba(128, 128, 128, 0.1);
+  background-color: var(--tint-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1511,7 +1513,7 @@ html[data-theme='dark'] .hot-rank-top {
 }
 
 .menu-item:hover {
-  background-color: rgba(128, 128, 128, 0.14);
+  background-color: var(--tint-overlay-hover);
 }
 
 html[data-theme='dark'] .menu-item:hover {
@@ -1519,7 +1521,7 @@ html[data-theme='dark'] .menu-item:hover {
 }
 
 .menu-item-active {
-  background-color: rgba(128, 128, 128, 0.16);
+  background-color: var(--tint-overlay-hover);
 }
 
 html[data-theme='dark'] .menu-item-active {

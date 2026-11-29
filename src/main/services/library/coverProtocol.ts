@@ -35,6 +35,13 @@ export function registerCoverScheme(): void {
   ])
 }
 
+/**
+ * 取色链路（canvas getImageData）需要跨源读取像素：`crossOrigin='anonymous'` 的图片
+ * 若响应缺 ACAO 头，canvas 会被污染、`getImageData` 抛异常，封面主色永远退化成兜底蓝。
+ * 协议本身已 `corsEnabled: true`，这里补齐响应头才真正生效。
+ */
+const CORS_HEADERS: Record<string, string> = { 'access-control-allow-origin': '*' }
+
 function notFound(): Response {
   return new Response('cover not found', {
     status: 404,
@@ -70,7 +77,8 @@ async function fileResponse(file: string): Promise<Response> {
     return new Response(toArrayBuffer(data), {
       headers: {
         'content-type': MIME_BY_EXT[extname(file).toLowerCase()] ?? 'application/octet-stream',
-        'cache-control': 'public, max-age=31536000, immutable'
+        'cache-control': 'public, max-age=31536000, immutable',
+        ...CORS_HEADERS
       }
     })
   } catch {
@@ -188,7 +196,8 @@ async function handleCoverRequest(request: Request): Promise<Response> {
   return new Response(toArrayBuffer(thumb), {
     headers: {
       'content-type': 'image/jpeg',
-      'cache-control': 'public, max-age=31536000, immutable'
+      'cache-control': 'public, max-age=31536000, immutable',
+      ...CORS_HEADERS
     }
   })
 }

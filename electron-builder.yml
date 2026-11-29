@@ -5,6 +5,8 @@ directories:
 files:
   - out/**
   - resources/**
+  - LICENSE
+  - NOTICE
   # 原生模块只通过 extraResources 交付（见下），不再重复打进 asar
   - '!resources/native/**'
   - '!**/.vscode/*'

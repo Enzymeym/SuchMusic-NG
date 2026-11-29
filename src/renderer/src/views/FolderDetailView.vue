@@ -286,6 +286,8 @@ onMounted(async () => {
 .content {
   flex: 1;
   overflow: auto;
+  /* 预留滚动条占位：粗细固定，出现/消失时内容不横移 */
+  scrollbar-gutter: stable;
   min-height: 0;
 }
 

@@ -384,9 +384,9 @@ const globalFontOptions = computed(() => {
   return fontOptions.value.filter((opt) => opt.value !== 'follow_global')
 })
 
-// 设置项卡片背景色（深色用卡片色，浅色用纯白）
+// 设置项卡片背景色（跟随 Naive 卡片色：浅色默认白、深色为近黑；开启全局着色后一起被染色）
 const settingItemBgColor = computed(() => {
-  return isDark.value ? themeVars.value.cardColor : '#FFFFFF'
+  return themeVars.value.cardColor || (isDark.value ? '#0a0a0f' : '#FFFFFF')
 })
 
 // 设置项卡片边框颜色：深色下用清晰的白色描边增强卡片辨识度与可读性，浅色下弱化为半透明

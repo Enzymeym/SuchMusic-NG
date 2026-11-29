@@ -1084,7 +1084,7 @@ const isLargeList = computed(() => props.songs.length > LARGE_LIST_THRESHOLD)
   position: sticky;
   top: 0;
   z-index: 10;
-  background-color: #f6f6f6;
+  background-color: var(--tint-page-bg);
   align-items: center;
   justify-content: space-between;
   padding: 8px 22px;
@@ -1114,7 +1114,7 @@ const isLargeList = computed(() => props.songs.length > LARGE_LIST_THRESHOLD)
 }
 
 .song-item--card:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: var(--tint-overlay-hover);
 }
 
 .song-item--card.active {

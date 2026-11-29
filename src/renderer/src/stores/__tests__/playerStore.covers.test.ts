@@ -89,3 +89,33 @@ describe('playerStore.restoreCoversFromLocalSongs', () => {
     expect(store.playlist[0].cover).toBe(online)
   })
 })
+
+/**
+ * 智能过渡取的「下一曲」语义。
+ *
+ * 单曲循环下必须返回当前曲自身：过渡据此淡入同一首的下一轮，而不是淡入列表
+ * 里的下一首（那会直接破坏单曲循环）。
+ */
+describe('playerStore.getNextSong', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('单曲循环返回当前曲自身', () => {
+    const store = usePlayerStore()
+    store.playlist = [makeSong({ id: 'a' }), makeSong({ id: 'b' })]
+    store.currentIndex = 1
+    store.playMode = 'loop'
+
+    expect(store.getNextSong()?.id).toBe('b')
+  })
+
+  it('列表模式返回下一首', () => {
+    const store = usePlayerStore()
+    store.playlist = [makeSong({ id: 'a' }), makeSong({ id: 'b' })]
+    store.currentIndex = 0
+    store.playMode = 'list'
+
+    expect(store.getNextSong()?.id).toBe('b')
+  })
+})

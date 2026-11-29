@@ -839,8 +839,9 @@ export const usePlayerStore = defineStore('player', {
         // 列表模式：播放下一首歌曲
         nextIndex = (this.currentIndex + 1) % this.playlist.length
       } else if (this.playMode === 'loop') {
-        // 单曲循环模式：仍然预加载下一首歌曲
-        nextIndex = (this.currentIndex + 1) % this.playlist.length
+        // 单曲循环：「下一首」就是当前曲自身，智能过渡据此淡入同一首的下一轮
+        // （而不是淡入列表里的下一首，那样会直接破坏单曲循环语义）
+        nextIndex = this.currentIndex
       }
 
       return this.playlist[nextIndex] || null

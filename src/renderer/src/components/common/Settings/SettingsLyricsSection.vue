@@ -86,8 +86,38 @@ const mockTransliteration = 'dāng qián gāo liàng gē cí háng'
 
 const playerBackgroundStyleOptions = [
   { label: '传统模糊背景', value: 'classic' },
-  { label: '动态背景（AMLL）', value: 'amll' }
+  { label: '动态背景（AMLL）', value: 'amll' },
+  { label: '流体渐变背景', value: 'fluid' }
 ]
+
+/** 流体背景参数（仅在背景样式为 fluid 时展示） */
+const isFluidBackground = computed(
+  () => settingsStore.playback.playerBackgroundStyle === 'fluid'
+)
+
+const fluidBgSpeed = computed({
+  get: () => settingsStore.playback.fluidBackgroundSpeed,
+  set: (val: number) =>
+    (settingsStore.playback.fluidBackgroundSpeed = Math.min(Math.max(val, 0), 3))
+})
+
+const fluidBgBlur = computed({
+  get: () => settingsStore.playback.fluidBackgroundBlur,
+  set: (val: number) =>
+    (settingsStore.playback.fluidBackgroundBlur = Math.min(Math.max(val, 0), 1))
+})
+
+const fluidBgIntensity = computed({
+  get: () => settingsStore.playback.fluidBackgroundIntensity,
+  set: (val: number) =>
+    (settingsStore.playback.fluidBackgroundIntensity = Math.min(Math.max(val, 0), 2))
+})
+
+const fluidBgVignette = computed({
+  get: () => settingsStore.playback.fluidBackgroundVignette,
+  set: (val: number) =>
+    (settingsStore.playback.fluidBackgroundVignette = Math.min(Math.max(val, 0), 1))
+})
 
 /**
  * 动态背景参数（仅在播放页背景样式为 amll 时展示）
@@ -321,7 +351,7 @@ const resetDynamicBackground = () => {
       <div class="setting-row">
         <div class="setting-label">
           <div class="main-label">播放页背景样式</div>
-          <div class="sub-label">在传统模糊背景和 AMLL 动态背景之间切换</div>
+          <div class="sub-label">在传统模糊背景、AMLL 动态背景与流体渐变背景之间切换</div>
         </div>
         <n-select
           v-model:value="settingsStore.playback.playerBackgroundStyle"
@@ -436,6 +466,113 @@ const resetDynamicBackground = () => {
               @dragend="onRenderScaleInput(dynamicBgRenderScaleDraft)"
             />
             <span class="time-text">{{ Math.round(dynamicBgRenderScaleDraft * 100) }}%</span>
+          </div>
+        </div>
+      </n-card>
+    </template>
+
+    <!-- 流体背景专属设置：仅在选中流体渐变背景时展示 -->
+    <template v-if="isFluidBackground">
+      <div class="section-group-title section-group-title--inline" style="margin-top: 12px">
+        <span>流体背景效果</span>
+      </div>
+
+      <n-card
+        class="setting-item"
+        :bordered="true"
+        size="small"
+        :style="{ backgroundColor: props.settingItemBgColor, borderColor: props.settingItemBorderColor }"
+      >
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="main-label">流动速度</div>
+            <div class="sub-label">色块弯曲流动的快慢，0 表示静止</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 220px">
+            <n-slider
+              v-model:value="fluidBgSpeed"
+              :min="0"
+              :max="3"
+              :step="0.1"
+              :tooltip="false"
+              style="width: 160px"
+            />
+            <span class="time-text">{{ fluidBgSpeed.toFixed(1) }}×</span>
+          </div>
+        </div>
+      </n-card>
+
+      <n-card
+        class="setting-item"
+        :bordered="true"
+        size="small"
+        :style="{ backgroundColor: props.settingItemBgColor, borderColor: props.settingItemBorderColor }"
+      >
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="main-label">光晕柔和度</div>
+            <div class="sub-label">越大色块边界越软，越小色块越分明</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 220px">
+            <n-slider
+              v-model:value="fluidBgBlur"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              :tooltip="false"
+              style="width: 160px"
+            />
+            <span class="time-text">{{ Math.round(fluidBgBlur * 100) }}%</span>
+          </div>
+        </div>
+      </n-card>
+
+      <n-card
+        class="setting-item"
+        :bordered="true"
+        size="small"
+        :style="{ backgroundColor: props.settingItemBgColor, borderColor: props.settingItemBorderColor }"
+      >
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="main-label">色彩强度</div>
+            <div class="sub-label">色块的饱和度与光晕权重，过高会抢歌词的注意力</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 220px">
+            <n-slider
+              v-model:value="fluidBgIntensity"
+              :min="0"
+              :max="2"
+              :step="0.05"
+              :tooltip="false"
+              style="width: 160px"
+            />
+            <span class="time-text">{{ Math.round(fluidBgIntensity * 100) }}%</span>
+          </div>
+        </div>
+      </n-card>
+
+      <n-card
+        class="setting-item"
+        :bordered="true"
+        size="small"
+        :style="{ backgroundColor: props.settingItemBgColor, borderColor: props.settingItemBorderColor }"
+      >
+        <div class="setting-row">
+          <div class="setting-label">
+            <div class="main-label">边角压暗</div>
+            <div class="sub-label">中心亮、四周暗的程度，有助于歌词与文字衬托</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 220px">
+            <n-slider
+              v-model:value="fluidBgVignette"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              :tooltip="false"
+              style="width: 160px"
+            />
+            <span class="time-text">{{ Math.round(fluidBgVignette * 100) }}%</span>
           </div>
         </div>
       </n-card>

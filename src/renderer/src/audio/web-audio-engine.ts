@@ -15,7 +15,7 @@
  */
 
 import { WebAudioDspChain } from './web-audio-dsp'
-import { buildEqualPowerCurves, buildLinearCurves, type FadeCurves } from './transition-dsp'
+import { buildEqualPowerCurves, buildLinearCurves, type FadeCurves } from '../../../shared/audio/transition-dsp'
 
 /** 低频避让（bass swap）高通频率下限（Hz）：约等于全通 */
 const BASS_SWAP_HP_MIN = 20
@@ -71,6 +71,8 @@ export class WebAudioOutputEngine {
   private filterB: BiquadFilterNode | null = null
   /** 交叉淡化实际起播时刻（context.currentTime 基准）；用于延迟排程期间的位置换算 */
   private crossfadeStartAt = 0
+  /** 交叉淡化预计结束时刻（context.currentTime 基准）；用于「起播前收尾」时重排兜底 */
+  private crossfadeEndAt = 0
   /** 交叉淡化下一曲起始偏移（秒） */
   private crossfadeOffsetSec = 0
 
@@ -502,9 +504,13 @@ export class WebAudioOutputEngine {
     this.filterB = null
     this.crossfadeStartAt = 0
     this.crossfadeOffsetSec = 0
+    this.crossfadeEndAt = 0
     this.audioBuffer = null
     this.nextBuffer = null
-    this.onCrossfadeCompleteRef = null
+    // 注意：不要在这里清空 onCrossfadeCompleteRef。它属于上层控制器的逻辑订阅，
+    // 不是 AudioContext 资源；切换输出模式 / HMR 重建上下文时若顺手清掉，
+    // 控制器（只在挂载时 init 一次）将永远收不到交叉淡化完成通知，
+    // player.isTransitioning 会卡在 true。注销只由 TransitionController.dispose 负责。
     this._isPlaying = false
     this._isPaused = false
   }
@@ -835,24 +841,21 @@ export class WebAudioOutputEngine {
         this.filterB.frequency.linearRampToValueAtTime(BASS_SWAP_HP_MIN, endAt)
       }
 
-      // 记录交叉淡化实际起播时刻与偏移：延迟窗口内位置仍报当前曲，起播后才切到下一曲时间轴
+      // 记录交叉淡化实际起播/结束时刻与偏移：延迟窗口内位置仍报当前曲，起播后才切到下一曲时间轴
       this.crossfadeStartAt = startAt
+      this.crossfadeEndAt = endAt
       this.crossfadeOffsetSec = offsetSec
       this._isCrossfading = true
 
       // 兜底：sourceA 异常未触发 onended 时强制收尾（finalizeCrossfade 幂等，可防重入）
-      this.crossfadeFallbackTimer = window.setTimeout(
-        () => {
-          this.finalizeCrossfade()
-        },
-        (delay + dur) * 1000 + 200
-      )
+      this.scheduleCrossfadeFallback((delay + dur) * 1000 + 200)
 
       srcB.start(startAt, offsetSec)
     } catch (err) {
       // 调度或启动失败：清理本次交叉淡化产生的状态，避免"UI 已切换但音频无过渡"的半损坏状态
       this._isCrossfading = false
       this.crossfadeStartAt = 0
+      this.crossfadeEndAt = 0
       this.crossfadeOffsetSec = 0
       if (this.crossfadeFallbackTimer !== null) {
         clearTimeout(this.crossfadeFallbackTimer)
@@ -973,6 +976,22 @@ export class WebAudioOutputEngine {
   }
 
   /**
+   * 排程交叉淡化收尾兜底（可重复排程，重排前清掉旧定时器）。
+   * 收尾触发源只有两个：sourceA.onended 与本定时器；「起播前收尾」早退时
+   * 若不续期，两个触发源会同时耗尽，交叉淡化永不收尾。
+   */
+  private scheduleCrossfadeFallback(delayMs: number): void {
+    if (this.crossfadeFallbackTimer !== null) {
+      clearTimeout(this.crossfadeFallbackTimer)
+      this.crossfadeFallbackTimer = null
+    }
+    this.crossfadeFallbackTimer = window.setTimeout(() => {
+      this.crossfadeFallbackTimer = null
+      this.finalizeCrossfade()
+    }, Math.max(0, delayMs))
+  }
+
+  /**
    * 交叉淡化收尾（幂等）：将 sourceB 提升为当前源
    * 由 sourceA 自然结束（onended）或兜底定时器触发
    */
@@ -988,6 +1007,14 @@ export class WebAudioOutputEngine {
         '[WebAudioEngine] 交叉淡化在起播前收尾，延后至起播后再处理',
         { now, startAt: this.crossfadeStartAt }
       )
+      // 必须给兜底续期：sourceA 的 onended 本次已被消耗（只会触发一次），
+      // 原兜底定时器也可能已到期。若不续期就再无触发源，交叉淡化永远不收尾，
+      // 完成回调不会送达，上层的过渡状态会永久卡住。
+      const waitMs =
+        this.crossfadeEndAt > now
+          ? (this.crossfadeEndAt - now) * 1000 + 200
+          : (this.crossfadeStartAt - now) * 1000 + 200
+      this.scheduleCrossfadeFallback(waitMs)
       return
     }
 
@@ -1058,6 +1085,7 @@ export class WebAudioOutputEngine {
       this._startTime = this.crossfadeStartAt - this.crossfadeOffsetSec
     }
     this.crossfadeStartAt = 0
+    this.crossfadeEndAt = 0
     this.crossfadeOffsetSec = 0
 
     // audioBuffer 引用指向下一曲，同步元数据
@@ -1155,6 +1183,7 @@ export class WebAudioOutputEngine {
 
     // 清空交叉淡化排程状态（延迟窗口内被中断时，未起播的 sourceB 已被 stop 取消）
     this.crossfadeStartAt = 0
+    this.crossfadeEndAt = 0
     this.crossfadeOffsetSec = 0
     this.nextBuffer = null
 

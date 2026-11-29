@@ -35,6 +35,10 @@ export interface HttpRequestInput {
   operation?: OperationContext
   /** 非 2xx 是否抛错（默认 true，与澜音一致） */
   throwOnError?: boolean
+  /** v3 写法：非 2xx 是否抛错 */
+  throwHttpErrors?: boolean
+  /** v3：读取二进制响应（上限由宿主另行控制） */
+  responseType?: 'arraybuffer'
   /** 外部注入的中止信号（旧版 httpFetch 使用） */
   signal?: AbortSignal
   /** 默认请求头 */
@@ -48,8 +52,8 @@ export interface HttpResponse {
   statusText: string
   statusMessage: string
   headers: Record<string, string>
-  /** 原始文本 */
-  body: string
+  /** 原始文本；`responseType: 'arraybuffer'` 时为 ArrayBuffer */
+  body: any
   /** content-type 为 JSON 时的解析结果，否则与 body 相同 */
   data: any
   /** 解析后的 JSON（非 JSON 时抛错） */
@@ -62,10 +66,11 @@ function buildResponse(
   status: number,
   statusText: string,
   headers: Record<string, string>,
-  text: string
+  text: string,
+  binary?: ArrayBuffer
 ): HttpResponse {
   const contentType = headers['content-type'] || ''
-  let data: any = text
+  let data: any = binary ?? text
   if (/json/i.test(contentType) || /^\s*[[{]/.test(text)) {
     try {
       data = JSON.parse(text)
@@ -79,7 +84,7 @@ function buildResponse(
     statusText,
     statusMessage: statusText,
     headers,
-    body: text,
+    body: binary ?? text,
     data,
     json: <T = any>() => (typeof data === 'string' ? JSON.parse(data) : data) as T,
     text: () => text
@@ -166,13 +171,15 @@ export async function performHttpRequest(
   try {
     const url = appendQuery(parsed.toString(), input.query)
     const resp = await withTimeout(fetch(url, init), timeoutMs + 500, '澜音 http 请求超时')
-    const text = await resp.text()
+    const binary = input.responseType === 'arraybuffer' ? await resp.arrayBuffer() : undefined
+    const text = binary ? '' : await resp.text()
     const respHeaders: Record<string, string> = {}
     resp.headers.forEach((v, k) => {
       respHeaders[k] = v
     })
-    const result = buildResponse(resp.status, resp.statusText, respHeaders, text)
-    if (input.throwOnError !== false && (resp.status < 200 || resp.status >= 300)) {
+    const result = buildResponse(resp.status, resp.statusText, respHeaders, text, binary)
+    const throwOnError = input.throwOnError ?? input.throwHttpErrors
+    if (throwOnError !== false && (resp.status < 200 || resp.status >= 300)) {
       throw Object.assign(new Error(`澜音 http 请求失败: ${resp.status} ${resp.statusText}`), {
         response: result,
         name: 'HttpError',
@@ -201,39 +208,55 @@ export interface HttpClientOptions {
   throwOnError?: boolean
 }
 
+/** `ctx.http` 模块行为选项 */
+export interface HttpModuleOptions {
+  /**
+   * v3 的 `client.get/post<T>()` 直接返回响应体（`T`），而 v2 返回完整响应对象。
+   * 由宿主按插件版本决定，避免两种生态互相踩踏。
+   */
+  unwrapResponses?: boolean
+}
+
 /** 构造 `ctx.http` 模块 */
-export function createHttpModule(deps: {
-  authorize: (permissionKey: string | undefined, origin: string) => Promise<void>
-}): Record<string, any> {
+export function createHttpModule(
+  deps: {
+    authorize: (permissionKey: string | undefined, origin: string) => Promise<void>
+  },
+  options: HttpModuleOptions = {}
+): Record<string, any> {
   const request = (input: HttpRequestInput): Promise<HttpResponse> =>
     performHttpRequest(input, deps.authorize)
 
-  const create = (options: HttpClientOptions = {}): Record<string, any> => {
+  const create = (clientOptions: HttpClientOptions = {}): Record<string, any> => {
     const build = (path: string, opts: any = {}): HttpRequestInput => {
-      const base = options.baseURL ?? ''
+      const base = clientOptions.baseURL ?? ''
       let url: string
       if (/^https?:\/\//i.test(path)) url = path
       else url = base.replace(/\/+$/, '') + '/' + String(path).replace(/^\/+/, '')
       return {
         ...opts,
         url,
-        permissionKey: opts.permissionKey ?? options.permissionKey,
-        timeoutMs: opts.timeoutMs ?? options.timeoutMs,
-        throwOnError: opts.throwOnError ?? options.throwOnError,
-        baseHeaders: { ...(options.headers ?? {}) },
-        headers: { ...(options.headers ?? {}), ...(opts.headers ?? {}) }
+        permissionKey: opts.permissionKey ?? clientOptions.permissionKey,
+        timeoutMs: opts.timeoutMs ?? clientOptions.timeoutMs,
+        // v3 用 throwHttpErrors，v2 用 throwOnError
+        throwOnError: opts.throwOnError ?? opts.throwHttpErrors ?? clientOptions.throwOnError,
+        baseHeaders: { ...(clientOptions.headers ?? {}) },
+        headers: { ...(clientOptions.headers ?? {}), ...(opts.headers ?? {}) }
       } as HttpRequestInput
     }
+    /** v3：get/post 返回响应体；v2：保持完整响应对象 */
+    const unwrap = (res: HttpResponse): any => (options.unwrapResponses ? res.data : res)
     return {
       request: (path: string, opts?: any) => request(build(path, opts)),
-      get: <T = any>(path: string, opts?: any) => request(build(path, opts)) as Promise<T>,
-      post: <T = any>(path: string, opts?: any) =>
-        request(build(path, { method: 'POST', ...opts })) as Promise<T>,
+      get: async <T = any>(path: string, opts?: any): Promise<T> =>
+        unwrap(await request(build(path, opts))) as T,
+      post: async <T = any>(path: string, opts?: any): Promise<T> =>
+        unwrap(await request(build(path, { method: 'POST', ...opts }))) as T,
       /** 显式授权（供插件在真正发请求前预申请权限） */
       authorize: (permissionKey?: string, origin?: string) =>
         deps.authorize(
-          permissionKey ?? options.permissionKey,
-          origin ?? safeOrigin(options.baseURL)
+          permissionKey ?? clientOptions.permissionKey,
+          origin ?? safeOrigin(clientOptions.baseURL)
         )
     }
   }

@@ -1,0 +1,48 @@
+/**
+ * 全局原生滚动条换皮。
+ *
+ * 背景：html/body/#app 全是 overflow: hidden，所有滚动发生在内层 div 上，
+ * 而项目长期只有个别组件零散定义 ::-webkit-scrollbar，导致深色主题下
+ * 出现 Chromium 默认的浅灰宽条（且出现/消失时挤占 8~15px 造成横移）。
+ *
+ * 这里只改「外观」，不动任何布局；具体容器的 scrollbar-gutter: stable
+ * 写在各组件自己的 scoped style 里，避免用 .content 这类通用类名误伤全站。
+ *
+ * 注意：naive-ui 的 `.n-scrollbar-container::-webkit-scrollbar { display: none }`
+ * 是 class 级选择器（0,1,1），特异性高于下面这些裸伪元素（0,0,1），
+ * 所以 n-scrollbar 不会被这里覆盖出「原生条 + 虚拟轨」双条。
+ */
+
+/* 轨道 8px、可视 thumb 4px（border 2px 透明 + padding-box 裁切） */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.16);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.3);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 深色主题：浅色 thumb，避免深底上的灰条 */
+html[data-theme='dark'] ::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.3);
+}

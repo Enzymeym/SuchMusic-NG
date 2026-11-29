@@ -1,5 +1,6 @@
 import { ref, watch, onScopeDispose, effectScope } from 'vue'
 import { useSettingsStore } from '../stores/settingsStore'
+import { isWebAudioMode } from '../utils/audioOutputModeManager'
 import { usePlayerStore } from '../stores/playerStore'
 import { audioEngine } from '../audio/audio-engine'
 import {
@@ -179,7 +180,8 @@ function createDynamicEqRunner() {
   }
 
   function isWebAudioModeActive(): boolean {
-    return settingsStore.playback.audioOutputMode === 'webaudio'
+    // 统一走平台判定：Windows 端即使设置残留 webaudio 也必须按 WASAPI 处理
+    return isWebAudioMode()
   }
 
   // ====== 启停 ======

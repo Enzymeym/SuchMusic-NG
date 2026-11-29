@@ -47,6 +47,36 @@ if (-not (Test-Path $RustDir)) {
     exit 0
 }
 
+# rubberband-sys 用 bindgen 生成 bindings，必须能找到 libclang。
+# CI 由 install-llvm-action 设置 LIBCLANG_PATH；本地常见安装位置自动探测，
+# 避免每次手动 export 才能构建 audio-napi。
+function Resolve-LibClang {
+    if (-not [string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
+        if (Test-Path (Join-Path $env:LIBCLANG_PATH 'libclang.dll')) {
+            return $true
+        }
+    }
+
+    $candidates = @()
+    $candidates += Get-ChildItem -Path 'D:\tools\clang+llvm-*\bin' -Directory -ErrorAction SilentlyContinue
+    $candidates += @(
+        'C:\Program Files\LLVM\bin',
+        (Join-Path $env:ProgramFiles 'LLVM\bin'),
+        (Join-Path ${env:ProgramFiles(x86)} 'LLVM\bin')
+    )
+
+    foreach ($candidate in $candidates) {
+        $dir = if ($candidate -is [System.IO.DirectoryInfo]) { $candidate.FullName } else { $candidate }
+        if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+        if (Test-Path (Join-Path $dir 'libclang.dll')) {
+            $env:LIBCLANG_PATH = $dir
+            Write-Host "[native-build] LIBCLANG_PATH=$dir" -ForegroundColor DarkGray
+            return $true
+        }
+    }
+    return $false
+}
+
 # Run a cargo build. $ErrorActionPreference is temporarily set to Continue so a
 # failed build does not abort the script (best-effort, exit code stays 0).
 function Invoke-CargoBuild {
@@ -190,6 +220,11 @@ try {
 
     # --- Build audio-napi (Windows only, WASAPI) ---
     if ($IsWindowsOS) {
+        if (-not (Resolve-LibClang)) {
+            Write-Host "[native-build] libclang not found; audio-napi may fail at rubberband-sys/bindgen." -ForegroundColor Yellow
+            Write-Host "  Install LLVM or set LIBCLANG_PATH to the directory containing libclang.dll." -ForegroundColor DarkGray
+        }
+
         $audioArgs = @("build", "-p", "audio-napi", "--features", "wasapi")
         if ($Release) {
             $audioArgs += "--release"

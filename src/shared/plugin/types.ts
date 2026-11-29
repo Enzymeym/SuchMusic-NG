@@ -129,10 +129,7 @@ export interface SelectSettingField extends SettingFieldBase {
 
 /** 插件声明的用户设置项（由设置模态框渲染为表单） */
 export type SettingField =
-  | SwitchSettingField
-  | NumberSettingField
-  | TextSettingField
-  | SelectSettingField
+  SwitchSettingField | NumberSettingField | TextSettingField | SelectSettingField
 
 /** 设置值（与控件类型对应） */
 export type SettingValue = string | number | boolean | null
@@ -140,7 +137,7 @@ export type SettingValue = string | number | boolean | null
 // ==================== 搜索源目录 ====================
 
 /** 可搜索来源所属生态 */
-export type SearchSourceKind = 'v2' | 'lx' | 'ceru'
+export type SearchSourceKind = 'v2' | 'lx' | 'ceru' | 'ceru3' | 'musicfree'
 
 /**
  * 搜索页「插件」分类下的一个可搜索来源。
@@ -170,14 +167,7 @@ export interface SearchSource {
 
 /** 主进程 → 渲染层的插件通知（`plugin:notice`） */
 export interface PluginNotice {
-  type:
-    | 'loaded'
-    | 'removed'
-    | 'enabled'
-    | 'disabled'
-    | 'error'
-    | 'notify'
-    | 'updateAlert'
+  type: 'loaded' | 'removed' | 'enabled' | 'disabled' | 'error' | 'notify' | 'updateAlert'
   pluginId: string
   pluginName?: string
   message?: string

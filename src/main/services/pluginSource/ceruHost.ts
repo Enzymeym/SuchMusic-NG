@@ -1,20 +1,22 @@
 /**
- * 澜音 Ceru Music v2 插件宿主
+ * 澜音 Ceru 插件宿主（v2 / v3 共用）
  *
- * 负责在沙箱内执行澜音 v2 单文件插件，构建 `PluginContext`，收集
+ * 负责在沙箱内执行澜音单文件插件，构建 `PluginContext`，收集
  * Provider 能力，并把宿主的播放/歌词/歌单需求派发到对应 Provider。
  *
- * 支持的单文件形态：
- *   - `exports.manifest = {...}` + `exports.activate = function (ctx) {...}`
- *   - `module.exports = { manifest, activate }`
- *   - `exports.default = definePlugin(fn)`（CLI 打包产物的 CJS 形态）
+ * 支持的单文件形态（CLI 产物）：
+ *   `exports.manifest = {...}; exports.package = {...}; exports.activate = function (ctx) {...}`
+ *   - v2：`manifestVersion: 2` + `contributes.providers`
+ *   - v3：`manifestVersion: 3` + `provides.providers`（音质由插件自定义、按声明顺序排列）
+ *   - 兼容 `module.exports = { manifest, activate }` / `exports.default = definePlugin(fn)`
  *
  * 参考：https://ceru.docs.shiqianjiang.cn/guide/plugins/v2/
+ *       https://ceru.docs.shiqianjiang.cn/guide/plugins/v3/
  */
 import { basename, extname } from 'path'
 import { createSandbox, withTimeout, type Sandbox } from './sandbox'
 import { hasBareEsmSyntax } from './detect'
-import { normalizeQuality } from './quality'
+import { mapDeclaredQuality, normalizeQuality, requestQualityForV3 } from './quality'
 import { expandSourceKeys } from './types'
 import {
   buildPluginContext,
@@ -190,7 +192,7 @@ export function crLyricToResult(doc: any): LyricResult {
 }
 
 export class CeruSourceHost implements SourceHost {
-  readonly kind = 'ceru' as const
+  readonly kind: 'ceru' | 'ceru3'
   readonly filePath: string
   readonly manifest: CeruManifest
   readonly id: string
@@ -213,14 +215,26 @@ export class CeruSourceHost implements SourceHost {
   private lyricConverters = new Map<string, any>()
   private playlistImporters = new Map<string, any>()
   private effects: Array<() => any> = []
+  /** v3 生命周期回调（onEnable / onAppReady / onDisable） */
+  private lifecycleHandlers: Record<'enable' | 'appReady' | 'disable', Array<() => any>> = {
+    enable: [],
+    appReady: [],
+    disable: []
+  }
   private activationDisposable: (() => any) | null = null
   private coverCache = new Map<string, string>()
   private activated = false
 
-  constructor(filePath: string, code: string, deps: CeruHostDeps = {}) {
+  constructor(
+    filePath: string,
+    code: string,
+    deps: CeruHostDeps = {},
+    variant: 'ceru' | 'ceru3' = 'ceru'
+  ) {
     this.filePath = filePath
     this.code = code
     this.deps = deps
+    this.kind = variant
 
     const { api, sandbox } = this.evaluate()
     this.api = api
@@ -252,7 +266,10 @@ export class CeruSourceHost implements SourceHost {
     const sdk = createSdkStub()
     // 必须在 sandbox.run 之前就绪：打包产物会在文件顶层调用 `globalThis.__ceruRequire(...)`
     const realm: HostRealm = { toBytes: (bytes: Buffer) => bytes }
-    this.hostModules = createHostModules(this.createCtxHost(), realm)
+    this.hostModules = createHostModules(this.createCtxHost(), realm, {
+      // v3 的 client.get/post 直接返回响应体
+      unwrapHttpResponses: this.kind === 'ceru3'
+    })
 
     const sandbox = createSandbox(provisionalId(this.filePath), {
       extra: {
@@ -314,9 +331,16 @@ export class CeruSourceHost implements SourceHost {
     return resolveHostModule(name, this.hostModules, this.ctx)
   }
 
-  /** 取出激活函数 */
+  /** 取出激活函数（兼容 exports.activate / modules 表 / definePlugin 默认导出） */
   private resolveActivate(): ((ctx: any) => any) | null {
     if (typeof this.api.activate === 'function') return this.api.activate
+    // v3 容器允许把逻辑放在 exports.modules[entry.logic.module] 里
+    const moduleId =
+      this.manifest.entry?.logic?.module ?? this.manifest.modules?.logic?.entry ?? undefined
+    const table = this.api.modules
+    const entry = moduleId && table ? table[moduleId] : undefined
+    if (typeof entry === 'function') return entry
+    if (entry && typeof entry.activate === 'function') return entry.activate
     const def = this.api.default
     if (typeof def === 'function') return def
     if (def && typeof def.activate === 'function') return def.activate
@@ -339,6 +363,7 @@ export class CeruSourceHost implements SourceHost {
     this.lyricConverters.clear()
     this.playlistImporters.clear()
     this.effects = []
+    this.lifecycleHandlers = { enable: [], appReady: [], disable: [] }
     this.activationDisposable = null
     this.ctx = buildPluginContext(this.createCtxHost(), this.hostModules)
 
@@ -350,10 +375,31 @@ export class CeruSourceHost implements SourceHost {
         '澜音插件激活超时（30 秒）'
       )
       if (typeof resolved === 'function') this.activationDisposable = resolved
+      // v3 插件常把 Provider 注册放在 onEnable / onAppReady 里，必须在返回前执行完
+      await this.runLifecycle('enable')
+      await this.runLifecycle('appReady')
       this.activated = true
     } catch (err) {
       await this.dispose()
       throw new Error(`澜音插件激活失败: ${(err as Error)?.message ?? String(err)}`)
+    }
+  }
+
+  /** 依次执行某个阶段的生命周期回调（单个失败不影响其它回调） */
+  private async runLifecycle(phase: 'enable' | 'appReady' | 'disable'): Promise<void> {
+    const handlers = this.lifecycleHandlers[phase]
+    if (!handlers.length) return
+    this.lifecycleHandlers[phase] = []
+    for (const fn of handlers) {
+      try {
+        await withTimeout(
+          Promise.resolve(fn()),
+          ACTIVATE_TIMEOUT_MS,
+          `澜音插件生命周期回调超时（${phase}）`
+        )
+      } catch (err) {
+        console.warn(`[Source:${this.id}] 生命周期回调失败 (${phase}):`, err)
+      }
     }
   }
 
@@ -371,8 +417,11 @@ export class CeruSourceHost implements SourceHost {
       await runSafe(this.activationDisposable)
       this.activationDisposable = null
     }
+    // v3：停用前先让插件自己收尾（此时 ctx 尚未置空）
+    if (this.ctx) await this.runLifecycle('disable')
     for (const fn of [...this.effects].reverse()) await runSafe(fn)
     this.effects = []
+    this.lifecycleHandlers = { enable: [], appReady: [], disable: [] }
 
     this.providers.clear()
     this.actions.clear()
@@ -413,6 +462,9 @@ export class CeruSourceHost implements SourceHost {
       registerPlaylistImporter(id, impl) {
         host.playlistImporters.set(id, impl)
         return () => host.playlistImporters.delete(id)
+      },
+      registerLifecycle(phase, fn) {
+        if (typeof fn === 'function') host.lifecycleHandlers[phase].push(fn)
       },
       async storageGet(key) {
         return getPluginStorage(host.id, key)
@@ -456,12 +508,39 @@ export class CeruSourceHost implements SourceHost {
 
   // ==================== 能力 ====================
 
-  /** manifest 中声明的 Provider（兼容 providers / sources 两种字段） */
+  /**
+   * manifest 中声明的 Provider：
+   * - v2 在 `contributes.providers`（旧字段 `sources`）
+   * - v3 在 `provides.providers`
+   * 都没声明时退回已注册的 Provider id。
+   */
   private providerDecls(): CeruProviderDecl[] {
-    const contributes = this.manifest.contributes ?? {}
-    const decls = [...(contributes.providers ?? []), ...(contributes.sources ?? [])]
-    if (decls.length > 0) return decls
+    const decls = [
+      ...(this.manifest.provides?.providers ?? []),
+      ...(this.manifest.contributes?.providers ?? []),
+      ...(this.manifest.contributes?.sources ?? [])
+    ]
+    const seen = new Set<string>()
+    const unique = decls.filter((decl) => {
+      if (!decl?.id || seen.has(decl.id)) return false
+      seen.add(decl.id)
+      return true
+    })
+    if (unique.length > 0) return unique
     return [...this.providers.keys()].map((id) => ({ id, name: id }))
+  }
+
+  /** 单个 Provider 的声明（用于取 v3 自定义音质列表） */
+  private providerDeclById(providerId: string): CeruProviderDecl | undefined {
+    return this.providerDecls().find((decl) => decl.id === providerId)
+  }
+
+  /** 声明音质 → 应用音质等级（v3 的标识是插件自定义字符串） */
+  private declaredQualities(decl: CeruProviderDecl): QualityId[] {
+    const mapped = (decl.qualities ?? [])
+      .map((q) => mapDeclaredQuality(q) ?? normalizeQuality(q))
+      .filter((q, i, arr) => arr.indexOf(q) === i)
+    return mapped as QualityId[]
   }
 
   /** 判定 Provider 实现是否具备某动作 */
@@ -494,9 +573,7 @@ export class CeruSourceHost implements SourceHost {
       for (const action of ['musicUrl', 'lyric', 'search', 'playlist'] as const) {
         if (this.implSupports(impl, action)) actions.push(action)
       }
-      const qualities = (decl.qualities ?? [])
-        .map((q) => normalizeQuality(q))
-        .filter((q, i, arr) => arr.indexOf(q) === i) as QualityId[]
+      const qualities = this.declaredQualities(decl)
       const name = decl.name || decl.id
       sources.push({ key: decl.id, name, actions, qualities })
       providers.push({ id: decl.id, name, protocols: decl.protocols ?? [], qualities })
@@ -588,7 +665,15 @@ export class CeruSourceHost implements SourceHost {
             ? meta.durationMs
             : undefined,
       qualities: Array.isArray(meta.qualities)
-        ? (meta.qualities.map((q: any) => normalizeQuality(q)) as QualityId[])
+        ? (meta.qualities
+            .map((q: any) =>
+              this.kind === 'ceru3'
+                ? (mapDeclaredQuality(String(q)) ?? normalizeQuality(String(q)))
+                : normalizeQuality(String(q))
+            )
+            .filter(
+              (q: QualityId, i: number, arr: QualityId[]) => arr.indexOf(q) === i
+            ) as QualityId[])
         : undefined,
       playable: entity?.playable !== false
     }
@@ -635,8 +720,14 @@ export class CeruSourceHost implements SourceHost {
     }
     const ref = this.toResourceRef(req.ref, entry.providerId, String(req.id))
     const operation = createOperation(CALL_TIMEOUT_MS)
+    // v3 的音质是插件自定义标识（顺序由 manifest 决定），必须换算成插件认识的字符串；
+    // v2 插件沿用应用内的 128k/320k/flac 标识。
+    const quality =
+      this.kind === 'ceru3'
+        ? requestQualityForV3(req.quality, this.providerDeclById(entry.providerId)?.qualities)
+        : req.quality
     const result: any = await withTimeout(
-      Promise.resolve(entry.impl.tracks.resolve(ref, req.quality, operation)),
+      Promise.resolve(entry.impl.tracks.resolve(ref, quality, operation)),
       CALL_TIMEOUT_MS,
       `澜音插件（${this.name}）解析播放地址超时`
     )

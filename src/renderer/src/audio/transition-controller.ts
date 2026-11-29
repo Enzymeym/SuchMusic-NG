@@ -14,14 +14,19 @@
  * rearmAfterSeek / abort / dispose / isActive）与旧实现保持一致，
  * 10 处调用方（PlayerBar / usePlayerProgress / LyricPlayer 等）零改动。
  *
- * 仅 Web Audio 模式支持交叉淡化；WASAPI 模式的顺序淡入淡出由 PlayerBar 处理。
+ * 两种输出模式均支持交叉淡化：
+ * - Web Audio：双 AudioBufferSourceNode 在渲染线程混音；
+ * - WASAPI：原生引擎双槽（解码线程 + 设备回调内逐样本混音），渲染层只负责
+ *   预载下一曲（路径 + 落点）与下发淡化指令。原生的 B 路无法接收 PCM，
+ *   因此过渡期的 WSOLA 预拉伸在原生路径不生效，落点改用原时间轴。
  */
 
 import { usePlayerStore } from '../stores/playerStore'
 import type { PlayerSong } from '../stores/playerStore'
-import { useSettingsStore } from '../stores/settingsStore'
+import { isWebAudioMode as isPlatformWebAudioMode } from '../utils/audioOutputModeManager'
 import { getFirstLyricLineStartSec } from '../utils/lyric/lyricParser'
 import { audioEngine } from './audio-engine'
+import { lookupPlan } from './transition-plan-cache'
 import {
   BPM_ANALYSIS_WINDOW_SEC,
   BEAT_TRIGGER_MARGIN_MS,
@@ -37,8 +42,8 @@ import {
   estimateBeatGrid,
   estimateBpm,
   timeStretchPcmAsync
-} from './transition-dsp'
-import type { MusicKey, TailDecay, TransitionPlan } from './transition-dsp'
+} from '../../../shared/audio/transition-dsp'
+import type { MusicKey, TailDecay, TransitionPlan } from '../../../shared/audio/transition-dsp'
 
 /** 读文件 IPC 超时（毫秒）：主进程读文件挂起时放弃预解码，避免解码流程卡死 */
 const PRELOAD_READ_TIMEOUT_MS = 10000
@@ -63,10 +68,19 @@ const PRELOAD_LEAD_MS = 30000
  * 之后不再依赖 PlayerBar 250ms 轮询的判定精度（消除最多半拍的触发抖动）。
  */
 const PRE_SCHEDULE_LEAD_MS = 500
+/**
+ * 完成兜底的宽限（毫秒）：交叉淡变预计结束时刻之后再等这么久。
+ * 引擎的 onCrossfadeComplete 通知若因引擎重建/回调丢失没有送达，
+ * 由控制器自己收尾，避免 isTransitioning 永久卡在 true。
+ */
+const FINISH_GUARD_MS = 1200
+/** 兜底复查间隔（毫秒）：引擎仍在交叉淡化时续等 */
+const FINISH_GUARD_CHECK_MS = 500
+/** 兜底硬上限（毫秒）：超过后无论引擎状态如何都强制收尾，防止无限等待 */
+const FINISH_HARD_LIMIT_MS = 10000
 /** 等功率曲线的感知接管点在 50% 处；线性曲线沿用旧折中值 0.44 */
 const NEXT_LANDING_EARLY_RATIO_EQUAL_POWER = 0.5
 const NEXT_LANDING_EARLY_RATIO_LINEAR = 0.44
-
 
 /** 为 Promise 加超时：超时 reject（调用方 catch 降级），避免挂起的异步调用阻塞过渡流程 */
 const withTimeout = <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
@@ -105,7 +119,6 @@ const EMPTY_ANALYSIS: CurrentAnalysis = {
  */
 export class TransitionController {
   private player = usePlayerStore()
-  private settings = useSettingsStore()
 
   /** 当前是否处于激活的过渡流程 */
   private active = false
@@ -121,12 +134,20 @@ export class TransitionController {
   private executed = false
   /** 下一首不可用（无下一首 / 远程 URL / 预解码失败），避免重复尝试 */
   private nextUnavailable = false
+  /** WASAPI：交给原生的实际落点（原时间轴，ms），UI 切曲时用它对齐进度 */
+  private nativeOffsetMs = 0
   /** 预解码进行中（防重复触发） */
   private preparing = false
   /** 当前曲异步分析（onSongStarted 启动，prepareNext 等待其完成） */
   private currentAnalysis: Promise<CurrentAnalysis> | null = null
   /** 延迟切换 UI 曲目的定时器（预调度窗口内等待真正起播），中断/复位时清除 */
   private uiSwitchTimer: number | null = null
+  /** 完成兜底定时器：引擎完成通知丢失时主动收尾，防止 isTransitioning 永久残留 */
+  private finishTimer: number | null = null
+  /** 稳定的完成回调引用：init 与每次排程前重注册共用，避免被引擎重建清空后丢失 */
+  private readonly onCrossfadeComplete = (): void => {
+    this.finishTransition()
+  }
   private initialized = false
 
   /** 清除延迟 UI 切换定时器（过渡被中断/复位时调用，避免切回已作废的下一曲） */
@@ -137,13 +158,45 @@ export class TransitionController {
     }
   }
 
-  /** 当前是否为 Web Audio 模式（仅该模式支持交叉淡化） */
-  private isWebAudioMode(): boolean {
-    try {
-      return this.settings.playback.audioOutputMode === 'webaudio'
-    } catch {
-      return false
+  /** 清除完成兜底定时器（完成/中断/复位时调用） */
+  private clearFinishTimer(): void {
+    if (this.finishTimer !== null) {
+      clearTimeout(this.finishTimer)
+      this.finishTimer = null
     }
+  }
+
+  /**
+   * 武装完成兜底：从交叉淡变预计结束时刻起检查完成通知是否送达。
+   *
+   * 引擎的 onCrossfadeComplete 可能因引擎重建、过渡被中断、收尾触发源耗尽而丢失；
+   * 此时必须主动收尾，否则 isTransitioning 永久卡在 true。
+   * 引擎仍在交叉淡化中时只续等、不收尾，避免抢在引擎收尾前切走曲目信息；
+   * 超过硬上限则无论引擎状态如何都强制收尾。
+   */
+  private armFinishGuard(startDelayMs: number, fadeMs: number): void {
+    this.clearFinishTimer()
+    const firstCheckMs = startDelayMs + fadeMs + FINISH_GUARD_MS
+    const deadline = Date.now() + firstCheckMs + FINISH_HARD_LIMIT_MS
+    const check = (): void => {
+      this.finishTimer = null
+      // 已由引擎完成回调正常收尾（reset 会清掉 executed），无需重复处理
+      if (!this.executed) return
+      if (audioEngine.isCrossfading && Date.now() < deadline) {
+        this.finishTimer = window.setTimeout(check, FINISH_GUARD_CHECK_MS)
+        return
+      }
+      console.warn('[TransitionController] 交叉淡化完成通知未送达，执行兜底收尾')
+      this.finishTransition()
+    }
+    this.finishTimer = window.setTimeout(check, firstCheckMs)
+  }
+
+  /** 当前是否为 Web Audio 模式（决定过渡的实现路径，两者都支持） */
+  private isWebAudioMode(): boolean {
+    // 走统一的平台判定（Windows 端恒为 false），否则设置里残留 webaudio 时
+    // 控制器会按 Web Audio 预载 PCM、原生却按 WASAPI 播放，两条路径直接错位。
+    return isPlatformWebAudioMode()
   }
 
   /** 是否正处于激活的过渡流程（PlayerBar 据此决定是否中断） */
@@ -163,9 +216,7 @@ export class TransitionController {
   init(): void {
     if (this.initialized) return
     this.initialized = true
-    audioEngine.setOnCrossfadeComplete(() => {
-      this.finishTransition()
-    })
+    audioEngine.setOnCrossfadeComplete(this.onCrossfadeComplete)
   }
 
   /**
@@ -174,7 +225,7 @@ export class TransitionController {
    */
   onSongStarted(song: PlayerSong): void {
     this.clearUiSwitchTimer()
-    this.active = this.player.transitionEnabled && this.isWebAudioMode() && this.isLocalFile(song)
+    this.active = this.player.transitionEnabled && this.isLocalFile(song)
     this.trackId = String(song.id ?? '')
     this.plan = null
     this.executed = false
@@ -248,6 +299,10 @@ export class TransitionController {
   /** 放弃当前过渡流程（用户手动切歌 / seek / pause 时调用） */
   abort(): void {
     this.clearUiSwitchTimer()
+    this.clearFinishTimer()
+    // 原生淡化在 RT 线程里跑，不主动取消会继续把 B 路推到输出，
+    // 与「用户手动切歌/暂停」的期望冲突（会听到两首歌叠在一起）。
+    audioEngine.cancelCrossfade()
     this.active = false
     this.executed = false
     this.plan = null
@@ -262,6 +317,7 @@ export class TransitionController {
     this.initialized = false
     this.active = false
     this.clearUiSwitchTimer()
+    this.clearFinishTimer()
     audioEngine.setOnCrossfadeComplete(null)
   }
 
@@ -327,6 +383,16 @@ export class TransitionController {
     }
     const nextIndex = this.player.playlist.findIndex((s) => s.id === next.id)
     if (nextIndex < 0) return
+    /**
+     * 单曲循环：A 与 B 是同一首（重播当前曲）。
+     * 此时不能沿用「下一曲」的落点逻辑（跳过前奏 / 歌词首句 / 小节头吸附），
+     * 否则循环时会被截掉前奏从第一句人声开始；直接从曲首淡入才是循环听感。
+     * 离线预计算计划同样不适用（那是 A→B 曲目配对的结果）。
+     */
+    const isSelfRepeat =
+      this.player.playMode === 'loop' &&
+      String(next.id ?? '') === String(this.player.currentSong?.id ?? '') &&
+      next.filePath === this.player.currentSong?.filePath
     // 记录归属曲目：解码期间可能切歌，完成后需校验仍为当前曲目
     const targetTrackId = this.trackId
 
@@ -362,104 +428,143 @@ export class TransitionController {
       const channel = nextAudio.getChannelData(0)
       const sampleRate = nextAudio.sampleRate
 
-      // 下一曲头部特征：节奏（BPM）/ 调性（Key）/ 前奏偏移（内容起点），并行计算
-      const headSec = Math.min(STRETCH_HEAD_SEC, channel.length / sampleRate)
-      // analyzeKeyAsync 内部按 maxSec 截断采样范围，直接传整段 channel 即可，
-      // 无需再 slice 一份约 30 秒的 Float32Array 副本（避免数 MB 的瞬时拷贝）。
-      const [nextBpm, nextKey] = await Promise.all([
-        estimateBpm(channel, sampleRate, 0, headSec),
-        analyzeKeyAsync(channel, sampleRate, headSec)
-      ])
-      if (!this.active || this.trackId !== targetTrackId) return
-
-      // 下一曲头部拍网格：用于把落点吸附到小节头（重拍），使 B 的重拍/首句落在 A 的拍点上
-      const nextGrid = estimateBeatGrid(
-        channel,
-        sampleRate,
-        0,
-        Math.min(CONTENT_ANALYSIS_SEC, channel.length / sampleRate),
-        nextBpm || 0
-      )
-      const beatAlign = this.player.transitionBeatAlign
-
-      // 下一曲歌词预取：prepareNext 时 next.lyrics 通常尚未加载（歌词在切歌后才拉取），
-      // 若为空则按网易云 ID / 标题歌手在线获取，否则内容起点只能靠音频检测而落不到首句。
-      const nextLyrics = next.lyrics || (await this.fetchNextLyrics(next))
-      if (nextLyrics && !next.lyrics) next.lyrics = nextLyrics
-
-      // 下一曲"内容起点"（跳过前奏、落在开始演唱处）
-      // 歌词首句时间仅在与音频检测的有声起点接近时被信任（歌词优先）；
-      // 个别曲目歌词时间戳过早/无歌词时，以音频人声/能量起点为准，避免落在演唱之前。
-      const lyricStartSec = getFirstLyricLineStartSec(nextLyrics, next.title)
-      const audioStartSec = await analyzeContentStartAsync(
-        channel,
-        sampleRate,
-        CONTENT_ANALYSIS_SEC
-      )
-      let contentStartSec: number
-      if (lyricStartSec > 0 && lyricStartSec <= STRETCH_HEAD_SEC) {
-        // 有有效歌词时以"首句歌词"对齐为落点（歌词优先）。
-        // 不再用音频起点向上钳制：音频的"人声跃升"检测常因首句演唱
-        // 能量/人声频段占比未明显突破阈值而漏检、落在第二句，导致过渡
-        // 直接跳到第二句开始。仅歌词缺失时才退化为音频能量起点。
-        contentStartSec = lyricStartSec
-      } else {
-        // 无有效歌词（或首句超窗）时，退化为音频人声/能量起点
-        contentStartSec = audioStartSec
-      }
-      console.log(
-        '[TransitionController] 下一曲内容起点',
-        { title: next.title, audioStartSec, lyricStartSec, contentStartSec }
-      )
-      if (!this.active || this.trackId !== targetTrackId) return
-
-      // 落点吸附到下一曲的小节头（原时间轴）：使 B 的重拍与 A 的拍点对齐，且最多提前一拍
-      // （避免截掉首句）。必须在原时间轴吸附，之后才交给变速时间轴映射（见 computeTransitionPlan）。
-      let nextDownbeatSec = contentStartSec
-      if (beatAlign && nextGrid.bpm > 0 && nextGrid.confidence >= GRID_MIN_CONFIDENCE) {
-        const periodMs = nextGrid.beatPeriodSec * 1000
-        const anchorMs = nextGrid.phaseSec * 1000
-        const barStepMs = periodMs * 4
-        const contentMs = contentStartSec * 1000
-        const k = Math.round((contentMs - anchorMs) / barStepMs)
-        let candMs = anchorMs + k * barStepMs
-        // 允许最多提前一拍；若最近小节头早于该下限，则顺延一个小节
-        if (candMs < contentMs - periodMs) candMs += barStepMs
-        const audioDurationMs = (channel.length / sampleRate) * 1000
-        if (candMs >= 0 && candMs <= audioDurationMs) {
-          nextDownbeatSec = candMs / 1000
-        }
-      }
-      console.log('[TransitionController] 下一曲落点', {
-        title: next.title,
-        contentStartSec,
-        nextDownbeatSec,
-        gridConfidence: nextGrid.confidence,
-        nextBpm
-      })
-
-      // 等待当前曲分析就绪（与上一首预解码并行；失败时为安全默认值）
-      const current = this.currentAnalysis
-        ? await this.currentAnalysis
-        : await this.analyzeCurrentSong(targetTrackId)
-      if (!this.active || this.trackId !== targetTrackId) return
-
       const durationMs = audioEngine.getDurationMs() || this.player.currentSong?.durationMs || 0
       if (durationMs <= 0) return
 
-      // 联合决策：触发点 / 过渡时长 / 变速比 / 变调量 / 起始偏移（两曲节奏与调性分析）
-      const plan = computeTransitionPlan({
-        durationMs,
-        tail: current.tail,
-        currentBpm: current.bpm,
-        nextBpm,
-        currentKey: current.key,
-        nextKey,
-        contentStartSec: nextDownbeatSec,
-        nextDownbeatSec,
-        userTransitionMs: this.player.transitionDuration || DEFAULT_TRANSITION_MS,
-        beatAlignEnabled: beatAlign
-      })
+      // ---- 离线「一键分析」结果优先 ----
+      // 命中时跳过 BPM / 调性 / 拍网格 / 内容起点四段实时分析，直接采用预计算计划
+      // （triggerMs 是相对当前曲时间轴的值，同一文件恒定，可安全复用）。
+      // 已知差异：离线分析时没有歌词，落点只能来自音频检测；实时路径的歌词首句修正不再参与。
+      const cachedPlan = isSelfRepeat
+        ? null
+        : lookupPlan(this.player.currentSong?.filePath, next.filePath)
+
+      let plan: TransitionPlan
+      if (isSelfRepeat) {
+        // 单曲循环：同一首曲目，节奏/调性天然一致（stretchRatio = 1，不变速），
+        // 落点固定为曲首，只按尾部衰减与用户时长决定触发点。
+        const current = this.currentAnalysis
+          ? await this.currentAnalysis
+          : await this.analyzeCurrentSong(targetTrackId)
+        if (!this.active || this.trackId !== targetTrackId) return
+        plan = computeTransitionPlan({
+          durationMs,
+          tail: current.tail,
+          currentBpm: current.bpm,
+          nextBpm: current.bpm,
+          currentKey: current.key,
+          nextKey: current.key,
+          contentStartSec: 0,
+          nextDownbeatSec: 0,
+          userTransitionMs: this.player.transitionDuration || DEFAULT_TRANSITION_MS,
+          beatAlignEnabled: false
+        })
+      } else if (cachedPlan) {
+        console.log('[TransitionController] 使用预计算过渡计划', {
+          title: next.title,
+          quality: cachedPlan.quality,
+          triggerMs: cachedPlan.triggerMs
+        })
+        plan = cachedPlan
+      } else {
+        // 下一曲头部特征：节奏（BPM）/ 调性（Key）/ 前奏偏移（内容起点），并行计算
+        const headSec = Math.min(STRETCH_HEAD_SEC, channel.length / sampleRate)
+        // analyzeKeyAsync 内部按 maxSec 截断采样范围，直接传整段 channel 即可，
+        // 无需再 slice 一份约 30 秒的 Float32Array 副本（避免数 MB 的瞬时拷贝）。
+        const [nextBpm, nextKey] = await Promise.all([
+          estimateBpm(channel, sampleRate, 0, headSec),
+          analyzeKeyAsync(channel, sampleRate, headSec)
+        ])
+        if (!this.active || this.trackId !== targetTrackId) return
+
+        // 下一曲头部拍网格：用于把落点吸附到小节头（重拍），使 B 的重拍/首句落在 A 的拍点上
+        const nextGrid = estimateBeatGrid(
+          channel,
+          sampleRate,
+          0,
+          Math.min(CONTENT_ANALYSIS_SEC, channel.length / sampleRate),
+          nextBpm || 0
+        )
+        const beatAlign = this.player.transitionBeatAlign
+
+        // 下一曲歌词预取：prepareNext 时 next.lyrics 通常尚未加载（歌词在切歌后才拉取），
+        // 若为空则按网易云 ID / 标题歌手在线获取，否则内容起点只能靠音频检测而落不到首句。
+        const nextLyrics = next.lyrics || (await this.fetchNextLyrics(next))
+        if (nextLyrics && !next.lyrics) next.lyrics = nextLyrics
+
+        // 下一曲"内容起点"（跳过前奏、落在开始演唱处）
+        // 歌词首句时间仅在与音频检测的有声起点接近时被信任（歌词优先）；
+        // 个别曲目歌词时间戳过早/无歌词时，以音频人声/能量起点为准，避免落在演唱之前。
+        const lyricStartSec = getFirstLyricLineStartSec(nextLyrics, next.title)
+        const audioStartSec = await analyzeContentStartAsync(
+          channel,
+          sampleRate,
+          CONTENT_ANALYSIS_SEC
+        )
+        let contentStartSec: number
+        if (lyricStartSec > 0 && lyricStartSec <= STRETCH_HEAD_SEC) {
+          // 有有效歌词时以"首句歌词"对齐为落点（歌词优先）。
+          // 不再用音频起点向上钳制：音频的"人声跃升"检测常因首句演唱
+          // 能量/人声频段占比未明显突破阈值而漏检、落在第二句，导致过渡
+          // 直接跳到第二句开始。仅歌词缺失时才退化为音频能量起点。
+          contentStartSec = lyricStartSec
+        } else {
+          // 无有效歌词（或首句超窗）时，退化为音频人声/能量起点
+          contentStartSec = audioStartSec
+        }
+        console.log('[TransitionController] 下一曲内容起点', {
+          title: next.title,
+          audioStartSec,
+          lyricStartSec,
+          contentStartSec
+        })
+        if (!this.active || this.trackId !== targetTrackId) return
+
+        // 落点吸附到下一曲的小节头（原时间轴）：使 B 的重拍与 A 的拍点对齐，且最多提前一拍
+        // （避免截掉首句）。必须在原时间轴吸附，之后才交给变速时间轴映射（见 computeTransitionPlan）。
+        let nextDownbeatSec = contentStartSec
+        if (beatAlign && nextGrid.bpm > 0 && nextGrid.confidence >= GRID_MIN_CONFIDENCE) {
+          const periodMs = nextGrid.beatPeriodSec * 1000
+          const anchorMs = nextGrid.phaseSec * 1000
+          const barStepMs = periodMs * 4
+          const contentMs = contentStartSec * 1000
+          const k = Math.round((contentMs - anchorMs) / barStepMs)
+          let candMs = anchorMs + k * barStepMs
+          // 允许最多提前一拍；若最近小节头早于该下限，则顺延一个小节
+          if (candMs < contentMs - periodMs) candMs += barStepMs
+          const audioDurationMs = (channel.length / sampleRate) * 1000
+          if (candMs >= 0 && candMs <= audioDurationMs) {
+            nextDownbeatSec = candMs / 1000
+          }
+        }
+        console.log('[TransitionController] 下一曲落点', {
+          title: next.title,
+          contentStartSec,
+          nextDownbeatSec,
+          gridConfidence: nextGrid.confidence,
+          nextBpm
+        })
+
+        // 等待当前曲分析就绪（与上一首预解码并行；失败时为安全默认值）
+        const current = this.currentAnalysis
+          ? await this.currentAnalysis
+          : await this.analyzeCurrentSong(targetTrackId)
+        if (!this.active || this.trackId !== targetTrackId) return
+
+        // 联合决策：触发点 / 过渡时长 / 变速比 / 变调量 / 起始偏移（两曲节奏与调性分析）
+        plan = computeTransitionPlan({
+          durationMs,
+          tail: current.tail,
+          currentBpm: current.bpm,
+          nextBpm,
+          currentKey: current.key,
+          nextKey,
+          contentStartSec: nextDownbeatSec,
+          nextDownbeatSec,
+          userTransitionMs: this.player.transitionDuration || DEFAULT_TRANSITION_MS,
+          beatAlignEnabled: beatAlign
+        })
+      }
 
       // crossfade 类型：固定时长、固定倒数触发点（不做节拍提前量），其余计划参数保留
       let finalPlan = plan
@@ -473,6 +578,34 @@ export class TransitionController {
       // 对下一曲开头做变速/变调（节奏与调性向当前曲对齐，实现"完美过渡"）
       await this.alignNextAudio(plan)
       if (!this.active || this.trackId !== targetTrackId) return
+
+      // WASAPI：把下一曲交给原生双槽预载。原生 Rubber Band 从载入起点开始对
+      // 前 STRETCH_APPLY_SEC 秒做变速，因此「到落点之前的预卷」要按时长倍数缩放：
+      // 输出时间 = 源时间 × ratio，预卷源长度 = 期望输出预卷 / ratio。
+      this.nativeOffsetMs = 0
+      if (!this.isWebAudioMode()) {
+        const beatOffsetMs = Math.max(0, Math.round((finalPlan.nextDownbeatSec ?? 0) * 1000))
+        const curve = this.player.transitionCurve
+        const landing =
+          curve === 'linear'
+            ? NEXT_LANDING_EARLY_RATIO_LINEAR
+            : NEXT_LANDING_EARLY_RATIO_EQUAL_POWER
+        const fadeMs = finalPlan.transitionDurationMs * landing
+        const ratio = finalPlan.stretchRatio > 0 ? finalPlan.stretchRatio : 1
+        this.nativeOffsetMs = Math.max(0, Math.round(beatOffsetMs - fadeMs / ratio))
+        const ok = await audioEngine.prepareNextTrack(
+          next.filePath as string,
+          this.nativeOffsetMs,
+          ratio,
+          { pitchScale: 1, stretchHeadSec: STRETCH_APPLY_SEC }
+        )
+        if (!this.active || this.trackId !== targetTrackId) return
+        if (!ok) {
+          // 原生预载失败：放弃本轮过渡，歌曲结束走常规切歌
+          this.nextUnavailable = true
+          return
+        }
+      }
 
       this.plan = finalPlan
       this.pendingSong = next
@@ -496,10 +629,7 @@ export class TransitionController {
    */
   private async fetchNextLyrics(next: PlayerSong): Promise<string> {
     try {
-      if (
-        (next.source === 'wy' || next.source === 'netease') &&
-        next.sourceSongId != null
-      ) {
+      if ((next.source === 'wy' || next.source === 'netease') && next.sourceSongId != null) {
         const result = await window.electron.ipcRenderer.invoke(
           'lyric:fetch-wy',
           String(next.sourceSongId)
@@ -525,6 +655,9 @@ export class TransitionController {
    * 变速会改变音高走向，故这里只变速速度、不做变调，保证人声/调性听感尽量自然。
    */
   private async alignNextAudio(plan: TransitionPlan): Promise<void> {
+    // WASAPI：原生 B 路由解码线程直接出 PCM，喂不进预拉伸缓冲；
+    // 整曲变速又会永久改变下一首的速度，故不做变速对齐。
+    if (!this.isWebAudioMode()) return
     const src = audioEngine.nextAudioBuffer
     if (!src) return
     const needsStretch = Math.abs(plan.stretchRatio - 1) >= 0.01
@@ -562,6 +695,8 @@ export class TransitionController {
     // player.isTransitioning 永久卡在 true，handleSongEnd 之后一直早退）。
     if (audioEngine.isCrossfading) {
       this.executed = true
+      // 同样武装兜底：引擎完成通知若丢失，不能让这一轮过渡把状态留在"执行中"
+      this.armFinishGuard(0, 0)
       return
     }
 
@@ -596,9 +731,19 @@ export class TransitionController {
       return
     }
 
+    // 引擎可能在运行期被重建（切换音频输出模式 / HMR），重建会清空完成回调。
+    // 每次排程前重注册一次，保证收尾通知不会丢（重注册只是覆盖，幂等）。
+    audioEngine.setOnCrossfadeComplete(this.onCrossfadeComplete)
+
+    // 完成兜底：淡变预计结束时刻 + 宽限后仍未收到引擎完成通知，则主动收尾。
+    // 缺少这层兜底时，一旦通知丢失，isTransitioning 会永久卡在 true：
+    // 「智能过渡中」标签不消失、handleSongEnd 首行早退导致播完不切歌，
+    // 直到用户手动再切一首歌才被顺带清掉。
+    this.armFinishGuard(startDelayMs, fadeMs)
+
     const pendingSong = this.pendingSong
     const pendingIndex = this.pendingIndex
-    const startOffsetMs = this.plan.startOffsetMs
+    const startOffsetMs = this.isWebAudioMode() ? this.plan.startOffsetMs : this.nativeOffsetMs
 
     // 交叉淡化起播后才切换歌曲信息，避免 UI（PlayerBar/PlayerPage/SMTC）在延迟窗口内
     // 提前切到下一曲、导致进度条跳变（引擎在起播前仍报当前曲位置）
@@ -626,12 +771,19 @@ export class TransitionController {
 
   /** 交叉淡化完成：sourceB 已接管播放，更新 store 并开启新循环 */
   private finishTransition(): void {
+    // 任何到达路径都必须先复位过渡状态。这是 isTransitioning 唯一的收尾入口：
+    // 若只在「完整收尾」分支复位，控制器状态被引擎中断/重建打乱而走早退分支时，
+    // store 会永久停在「过渡中」——「智能过渡中」标签不消失，handleSongEnd 首行
+    // 早退导致播完不再切歌，直到用户手动再切一首歌才被顺带清掉。
+    this.player.setTransitioning(false)
+    this.clearFinishTimer()
+
     if (!this.executed || !this.pendingSong) {
       // 控制器状态已被 abort/rollback 清掉，但引擎确实完成了一次交叉淡化
-      // （例如过渡途中被打断后又自行收尾）。这里必须把 isTransitioning 复位：
-      // 否则 store 永久停在"过渡中"，handleSongEnd 首行即早退，播完不再切歌，
-      // 表现为 UI 显示播放中而音频静默。
-      if (!audioEngine.isCrossfading) this.player.setTransitioning(false)
+      // （例如过渡途中被打断后又自行收尾），无需再更新曲目信息。
+      // 仍要复位本轮状态：残留的 executed / plan 会让下一曲的 onProgress 永久早退，
+      // 表现为之后再也不会自动过渡。reset 里同时会清掉两个定时器。
+      this.reset()
       return
     }
     const next = this.pendingSong
@@ -639,15 +791,17 @@ export class TransitionController {
 
     this.player.finishTransition(next, nextIndex)
     // 经变速/变调处理的歌曲实际缓冲时长与元数据不一致，写回真实时长，
-    // 否则下一轮触发点计算与进度条/总时长基于错误时间轴
+    // 否则下一轮触发点计算与进度条/总时长基于错误时间轴。
+    // 引擎仍在交叉淡化时不写：此时 getDurationMs() 仍是上一曲的时长（提前兜底收尾场景）。
     const realDurationMs = audioEngine.getDurationMs()
-    if (realDurationMs > 0) this.player.setDuration(realDurationMs)
+    if (realDurationMs > 0 && !audioEngine.isCrossfading) this.player.setDuration(realDurationMs)
     this.reset()
     // PlayerBar watch(currentSong) 检测 transitionConsumed 后调用 onSongStarted 开启新循环
   }
 
   /** 过渡执行失败：恢复状态并回到常规切歌流程 */
   private rollback(): void {
+    this.clearFinishTimer()
     this.executed = false
     this.plan = null
     this.pendingSong = null
@@ -658,6 +812,7 @@ export class TransitionController {
   /** 重置单次过渡状态（过渡完成 / 中断共用） */
   private reset(): void {
     this.clearUiSwitchTimer()
+    this.clearFinishTimer()
     this.active = false
     this.executed = false
     this.plan = null

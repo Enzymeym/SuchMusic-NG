@@ -15,10 +15,34 @@ export interface CeruManifest {
   author?: string | { name?: string; email?: string; homepage?: string }
   homepage?: string
   engines?: { hostApi?: string; logicRuntime?: string }
+  /** v2：模块表（含入口） */
   modules?: Record<string, { entry?: string; [k: string]: any }>
+  /** v3：入口声明，`entry.logic.module` 指向单文件中的逻辑模块 */
+  entry?: {
+    logic?: { module?: string; [k: string]: any }
+    share?: { module?: string; [k: string]: any }
+    views?: Array<{ id?: string; kind?: string; module?: string; [k: string]: any }>
+    [k: string]: any
+  }
+  /** v2：贡献点 */
   contributes?: CeruContributes
+  /** v3：贡献点（providers / importers / lyricConverters / actions / accounts…） */
+  provides?: CeruProvides
+  /** v2：权限声明 */
   permissions?: Array<{ key: string; name?: string; description?: string } | string>
+  /** v3：权限声明位置 */
+  uses?: { permissions?: Array<{ key: string; name?: string; reason?: string } | string> }
   config?: Record<string, any>
+  [k: string]: any
+}
+
+/** v3 贡献点 */
+export interface CeruProvides {
+  providers?: CeruProviderDecl[]
+  importers?: Array<{ id: string; title?: string; [k: string]: any }>
+  lyricConverters?: Array<{ id: string; title?: string; formats?: string[] }>
+  guestAdapters?: Array<{ id: string; [k: string]: any }>
+  actions?: Array<{ id: string; title?: string; [k: string]: any }>
   [k: string]: any
 }
 

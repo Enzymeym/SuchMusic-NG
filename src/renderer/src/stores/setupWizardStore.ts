@@ -7,7 +7,11 @@ import {
   THEME_COLOR_PRESETS
 } from '../types/onboarding'
 import { useSettingsStore } from './settingsStore'
-import { getDefaultOutputMode, type AudioOutputMode } from '../utils/audioOutputModeManager'
+import {
+  coerceOutputMode,
+  getDefaultOutputMode,
+  type AudioOutputMode
+} from '../utils/audioOutputModeManager'
 
 /**
  * 首次设置向导状态管理 Store
@@ -166,7 +170,7 @@ export const useSetupWizardStore = defineStore('setupWizard', () => {
 
   /** 设置音频输出模式 */
   const setAudioOutputMode = (mode: AudioOutputMode): void => {
-    audioOutputMode.value = mode
+    audioOutputMode.value = coerceOutputMode(mode)
   }
 
   /** 设置音频输出设备 ID */
@@ -185,8 +189,8 @@ export const useSetupWizardStore = defineStore('setupWizard', () => {
     settingsStore.appearance.themeColorPreset = selectedThemePreset.value
     settingsStore.appearance.customThemeColor = activeColor.value
 
-    // 应用音频输出模式
-    settingsStore.playback.audioOutputMode = audioOutputMode.value
+    // 应用音频输出模式（Windows 端强制 WASAPI，写入前再归一一次）
+    settingsStore.playback.audioOutputMode = coerceOutputMode(audioOutputMode.value)
     settingsStore.playback.audioOutputDeviceId = audioOutputDeviceId.value
   }
 

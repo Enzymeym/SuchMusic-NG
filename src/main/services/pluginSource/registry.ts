@@ -8,6 +8,7 @@ import { readFileSync } from 'fs'
 import { detectPluginKind } from './detect'
 import { LxSourceHost } from './lxHost'
 import { CeruSourceHost } from './ceruHost'
+import { MusicFreeSourceHost } from './musicfreeHost'
 import { expandSourceKeys, isSameSourceKey } from './types'
 import { normalizeQuality } from './quality'
 import {
@@ -87,15 +88,7 @@ interface SourceMatch {
 
 /** 插件通知 */
 export interface SourceNotice {
-  type:
-    | 'loaded'
-    | 'removed'
-    | 'error'
-    | 'enabled'
-    | 'disabled'
-    | 'updateAlert'
-    | 'log'
-    | 'settings'
+  type: 'loaded' | 'removed' | 'error' | 'enabled' | 'disabled' | 'updateAlert' | 'log' | 'settings'
   pluginId: string
   [k: string]: any
 }
@@ -131,8 +124,11 @@ export class SourcePluginRegistry {
     if (kind === 'lx') {
       return new LxSourceHost(filePath, code, deps)
     }
-    if (kind === 'ceru') {
-      return new CeruSourceHost(filePath, code, deps)
+    if (kind === 'ceru' || kind === 'ceru3') {
+      return new CeruSourceHost(filePath, code, deps, kind)
+    }
+    if (kind === 'musicfree') {
+      return new MusicFreeSourceHost(filePath, code, deps)
     }
     throw new Error(`不支持的音源插件类型: ${kind}`)
   }
@@ -189,8 +185,8 @@ export class SourcePluginRegistry {
     if (kind === 'such') {
       throw new Error('这是已停止支持的 v1 插件（window.source），请改用 v2 规范重写')
     }
-    if (kind !== 'lx' && kind !== 'ceru') {
-      throw new Error('无法识别的插件文件（既不是洛雪也不是澜音音源插件）')
+    if (kind !== 'lx' && kind !== 'ceru' && kind !== 'ceru3' && kind !== 'musicfree') {
+      throw new Error('无法识别的插件文件（不是洛雪、澜音或 MusicFree 音源插件）')
     }
 
     const host = this.createHost(kind, filePath, code)
@@ -259,7 +255,7 @@ export class SourcePluginRegistry {
         return { success: false, error: '这是 Such v2 插件，请在「设置 → 插件」中导入' }
       if (kind === 'such')
         return { success: false, error: '这是已停止支持的 v1 插件（window.source）' }
-      if (kind !== 'lx' && kind !== 'ceru') {
+      if (kind !== 'lx' && kind !== 'ceru' && kind !== 'ceru3' && kind !== 'musicfree') {
         return { success: false, error: '无法识别的插件文件' }
       }
       const host = this.createHost(kind, filePath, code)
@@ -505,9 +501,9 @@ export class SourcePluginRegistry {
     const results = await Promise.allSettled(
       searchable.map((p) => {
         const providerId = req.providerId ?? this.firstAllowedSource(p, 'search')
-        return p.host
-          .search!({ ...req, providerId })
-          .then((r) => r.items.map((t) => ({ ...t, pluginId: p.info.id })))
+        return p.host.search!({ ...req, providerId }).then((r) =>
+          r.items.map((t) => ({ ...t, pluginId: p.info.id }))
+        )
       })
     )
     const items: SourceTrack[] = []
@@ -551,7 +547,11 @@ export class SourcePluginRegistry {
     const preferQuality = plugin.info.settings?.quality
     const effectiveQuality = req.qualityOverride ?? preferQuality ?? req.quality
 
-    const forwarded: ResolveRequest = { ...req, quality: normalizeQuality(effectiveQuality), sourceKey }
+    const forwarded: ResolveRequest = {
+      ...req,
+      quality: normalizeQuality(effectiveQuality),
+      sourceKey
+    }
     delete forwarded.qualityOverride
     // 别名命中时，providerId 可能是另一个写法，交给插件自己的 key 更稳
     if (req.providerId && !plugin.host.supports?.(req.providerId, 'musicUrl')) {
@@ -738,7 +738,6 @@ export class SourcePluginRegistry {
       return null
     }
   }
-
 
   /** 歌单：类目 */
   async playlistCategories(pluginId: string): Promise<SourceTrack[]> {

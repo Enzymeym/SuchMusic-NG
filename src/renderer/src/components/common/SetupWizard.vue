@@ -20,7 +20,11 @@ import {
 import { useSetupWizardStore } from '../../stores/setupWizardStore'
 import { setPrimaryColor } from '../../themes'
 import { THEME_COLOR_PRESETS } from '../../types/onboarding'
-import { type AudioOutputMode, getAvailableOutputModes } from '../../utils/audioOutputModeManager'
+import {
+  type AudioOutputMode,
+  coerceOutputMode,
+  getAvailableOutputModes
+} from '../../utils/audioOutputModeManager'
 import LegalTexts from './LegalTexts.vue'
 
 const wizardStore = useSetupWizardStore()
@@ -29,7 +33,9 @@ const themeVars = useThemeVars()
 // ===== 本地状态 =====
 
 const slideDirection = ref(1)
-const localAudioMode = ref<AudioOutputMode>(wizardStore.audioOutputMode)
+// Windows 端选项里没有 webaudio：历史状态若残留，进向导时就归一，
+// 否则会出现「没有任何模式被选中」的空状态。
+const localAudioMode = ref<AudioOutputMode>(coerceOutputMode(wizardStore.audioOutputMode))
 const localAudioDeviceId = ref(wizardStore.audioOutputDeviceId)
 const audioDevices = ref<{ id: string; name: string; isDefault: boolean }[]>([])
 const devicesLoading = ref(false)
@@ -151,9 +157,7 @@ const refreshAudioDevices = async (): Promise<void> => {
   }
   devicesLoading.value = true
   try {
-    const api = localAudioMode.value.startsWith('wasapi')
-      ? (window as any).api?.wasapi
-      : null
+    const api = localAudioMode.value.startsWith('wasapi') ? (window as any).api?.audioEngine : null
     if (!api?.enumerateDevices) {
       audioDevices.value = []
       return
@@ -211,23 +215,40 @@ const getDotStyle = (idx: number): Record<string, string> => {
   <Teleport to="body">
     <Transition name="wizard-fade">
       <div v-if="wizardStore.isActive" class="setup-wizard-overlay">
-        <n-card class="wizard-card" :bordered="false"
-          content-style="display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0;">
+        <n-card
+          class="wizard-card"
+          :bordered="false"
+          content-style="display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0;"
+        >
           <!-- 类轮播图指示点 -->
           <div class="wizard-dots-header">
-            <div class="wizard-dots" :style="{ '--wizard-dot-hover-color': themeVars.primaryColor }">
-              <span v-for="(_, idx) in wizardStore.steps" :key="idx" class="wizard-dot"
-                :class="{ active: idx === wizardStore.currentStepIndex, completed: idx < wizardStore.currentStepIndex }"
+            <div
+              class="wizard-dots"
+              :style="{ '--wizard-dot-hover-color': themeVars.primaryColor }"
+            >
+              <span
+                v-for="(_, idx) in wizardStore.steps"
+                :key="idx"
+                class="wizard-dot"
+                :class="{
+                  active: idx === wizardStore.currentStepIndex,
+                  completed: idx < wizardStore.currentStepIndex
+                }"
                 :style="getDotStyle(idx)"
-                @click="goToStep(idx)"></span>
+                @click="goToStep(idx)"
+              ></span>
             </div>
           </div>
 
           <!-- 内容区域 -->
-          <div style="flex: 1; min-height: 0; overflow: visible; display: flex; flex-direction: column;">
-            <Transition :name="slideDirection === 1 ? 'step-slide-forward' : 'step-slide-backward'" mode="out-in">
+          <div
+            style="flex: 1; min-height: 0; overflow: visible; display: flex; flex-direction: column"
+          >
+            <Transition
+              :name="slideDirection === 1 ? 'step-slide-forward' : 'step-slide-backward'"
+              mode="out-in"
+            >
               <div class="wizard-content" :key="wizardStore.currentStep?.id">
-
                 <!-- ==================== 隐私政策与在线服务声明 ==================== -->
                 <div v-if="isPrivacyStep" class="step-body step-body-left">
                   <div class="step-title-container">
@@ -238,7 +259,8 @@ const getDotStyle = (idx: number): Record<string, string> => {
                       <n-text class="step-title-text">{{ wizardStore.currentStep?.title }}</n-text>
                     </div>
                     <n-text depth="3" class="step-subtitle-text step-subtitle-text-left">{{
-                      wizardStore.currentStep?.subtitle }}</n-text>
+                      wizardStore.currentStep?.subtitle
+                    }}</n-text>
                   </div>
 
                   <n-scrollbar class="legal-scroll">
@@ -249,7 +271,12 @@ const getDotStyle = (idx: number): Record<string, string> => {
                     <n-button size="large" secondary @click="handleDisagree">
                       不同意并退出
                     </n-button>
-                    <n-button size="large" type="primary" icon-placement="right" @click="handleAgree">
+                    <n-button
+                      size="large"
+                      type="primary"
+                      icon-placement="right"
+                      @click="handleAgree"
+                    >
                       同意并继续
                       <template #icon>
                         <i class="mgc_right_line"></i>
@@ -261,19 +288,26 @@ const getDotStyle = (idx: number): Record<string, string> => {
                 <!-- ==================== 主题色 ==================== -->
                 <div v-else-if="isThemeStep" class="step-body step-body-left">
                   <div class="step-title-container">
-                  <div class="step-title-row step-title-row-left">
-                    <n-icon size="24" :color="themeVars.primaryColor">
-                      <i class="mgc_palette_line"></i>
-                    </n-icon>
-                    <n-text class="step-title-text">{{ wizardStore.currentStep?.title }}</n-text>
-                  </div>
-                  <n-text depth="3" class="step-subtitle-text step-subtitle-text-left">{{
-                    wizardStore.currentStep?.subtitle }}</n-text>
+                    <div class="step-title-row step-title-row-left">
+                      <n-icon size="24" :color="themeVars.primaryColor">
+                        <i class="mgc_palette_line"></i>
+                      </n-icon>
+                      <n-text class="step-title-text">{{ wizardStore.currentStep?.title }}</n-text>
+                    </div>
+                    <n-text depth="3" class="step-subtitle-text step-subtitle-text-left">{{
+                      wizardStore.currentStep?.subtitle
+                    }}</n-text>
                   </div>
                   <!-- 预设色下拉选择 -->
-                  <n-select v-model:value="wizardStore.selectedThemePreset" :options="colorSelectOptions"
-                    placeholder="选择预设主题色" style="max-width: 320px" :to="false" :consistent-menu-width="false"
-                    @update:value="selectThemePreset" />
+                  <n-select
+                    v-model:value="wizardStore.selectedThemePreset"
+                    :options="colorSelectOptions"
+                    placeholder="选择预设主题色"
+                    style="max-width: 320px"
+                    :to="false"
+                    :consistent-menu-width="false"
+                    @update:value="selectThemePreset"
+                  />
 
                   <!-- 自定义颜色选择器 -->
                   <div v-if="isCustomTheme" class="custom-color-row">
@@ -285,12 +319,17 @@ const getDotStyle = (idx: number): Record<string, string> => {
                       style="width: 120px"
                       @update:value="handleCustomColorChange"
                     />
-                    <n-text depth="3" style="font-size: 13px;">{{ wizardStore.customThemeColor }}</n-text>
+                    <n-text depth="3" style="font-size: 13px">{{
+                      wizardStore.customThemeColor
+                    }}</n-text>
                   </div>
 
                   <!-- 实时预览条 -->
-                  <div class="theme-preview-bar" :style="{ backgroundColor: wizardStore.activeColor }">
-                    <n-text style="color: #fff; font-weight: 500;">预览效果</n-text>
+                  <div
+                    class="theme-preview-bar"
+                    :style="{ backgroundColor: wizardStore.activeColor }"
+                  >
+                    <n-text style="color: #fff; font-weight: 500">预览效果</n-text>
                   </div>
                 </div>
 
@@ -304,16 +343,20 @@ const getDotStyle = (idx: number): Record<string, string> => {
                       <n-text class="step-title-text">{{ wizardStore.currentStep?.title }}</n-text>
                     </div>
                     <n-text depth="3" class="step-subtitle-text step-subtitle-text-left">{{
-                      wizardStore.currentStep?.subtitle }}</n-text>
+                      wizardStore.currentStep?.subtitle
+                    }}</n-text>
                   </div>
 
-
                   <div class="engine-mode-group">
-                    <n-text strong style="margin-bottom: 8px; display: block;">音频输出模式</n-text>
+                    <n-text strong style="margin-bottom: 8px; display: block">音频输出模式</n-text>
                     <n-button-group>
-                      <n-button v-for="mode in availableModes" :key="mode"
-                        :type="localAudioMode === mode ? 'primary' : 'default'" size="small"
-                        @click="selectAudioMode(mode)">
+                      <n-button
+                        v-for="mode in availableModes"
+                        :key="mode"
+                        :type="localAudioMode === mode ? 'primary' : 'default'"
+                        size="small"
+                        @click="selectAudioMode(mode)"
+                      >
                         {{ engineModeLabels[mode] }}
                       </n-button>
                     </n-button-group>
@@ -323,16 +366,29 @@ const getDotStyle = (idx: number): Record<string, string> => {
                   </div>
 
                   <div v-if="localAudioMode !== 'webaudio'" class="engine-device-group">
-                    <n-text strong style="margin-bottom: 8px; display: block;">输出设备</n-text>
+                    <n-text strong style="margin-bottom: 8px; display: block">输出设备</n-text>
                     <n-space align="center" style="width: 100%">
-                      <n-select v-model:value="localAudioDeviceId" :loading="devicesLoading" :options="audioDevices.map(d => ({
-                        label: `${d.name}${d.isDefault ? ' (默认)' : ''}`,
-                        value: d.id
-                      }))" style="flex: 1; max-width: 400px" placeholder="选择音频输出设备..." :to="false"
-                        :consistent-menu-width="false" />
+                      <n-select
+                        v-model:value="localAudioDeviceId"
+                        :loading="devicesLoading"
+                        :options="
+                          audioDevices.map((d) => ({
+                            label: `${d.name}${d.isDefault ? ' (默认)' : ''}`,
+                            value: d.id
+                          }))
+                        "
+                        style="flex: 1; max-width: 400px"
+                        placeholder="选择音频输出设备..."
+                        :to="false"
+                        :consistent-menu-width="false"
+                      />
                     </n-space>
                     <n-text depth="3" class="engine-desc">
-                      {{ audioDevices.length > 0 ? `已发现 ${audioDevices.length} 个音频设备` : '正在搜索设备...' }}
+                      {{
+                        audioDevices.length > 0
+                          ? `已发现 ${audioDevices.length} 个音频设备`
+                          : '正在搜索设备...'
+                      }}
                     </n-text>
                   </div>
                 </div>
@@ -340,8 +396,12 @@ const getDotStyle = (idx: number): Record<string, string> => {
                 <!-- 底部导航 -->
                 <div v-if="!isPrivacyStep" class="wizard-nav">
                   <n-space>
-                    <n-button v-if="wizardStore.currentStep?.skippable" text size="small"
-                      @click="handleSkipCurrentStep">
+                    <n-button
+                      v-if="wizardStore.currentStep?.skippable"
+                      text
+                      size="small"
+                      @click="handleSkipCurrentStep"
+                    >
                       跳过此步
                     </n-button>
                     <n-button text size="small" depth="3" @click="handleSkip">
@@ -357,7 +417,9 @@ const getDotStyle = (idx: number): Record<string, string> => {
                       下一步
                     </n-button>
                     <n-button v-else type="primary" @click="handleComplete">
-                      <template #icon><n-icon><i class="mgc_rocket_line"></i></n-icon></template>
+                      <template #icon
+                        ><n-icon><i class="mgc_rocket_line"></i></n-icon
+                      ></template>
                       开始使用
                     </n-button>
                   </n-space>
@@ -426,7 +488,7 @@ const getDotStyle = (idx: number): Record<string, string> => {
 }
 
 .wizard-dot:hover {
-  background: var(--wizard-dot-hover-color, #2C8EFD);
+  background: var(--wizard-dot-hover-color, #2c8efd);
   opacity: 0.7;
 }
 

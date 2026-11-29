@@ -1,5 +1,5 @@
 /**
- * 音源插件 Store（洛雪 LX / 澜音 Ceru）
+ * 音源插件 Store（洛雪 LX / 澜音 Ceru v2·v3 / MusicFree）
  * 负责音源插件的加载、启停、移除与通知监听。
  */
 import { defineStore } from 'pinia'
@@ -21,7 +21,7 @@ export interface SourcePluginSettings {
 
 export interface SourcePluginInfo {
   id: string
-  kind: 'lx' | 'ceru'
+  kind: 'lx' | 'ceru' | 'ceru3' | 'musicfree'
   name: string
   version: string
   author?: string

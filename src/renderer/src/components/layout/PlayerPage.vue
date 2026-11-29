@@ -20,6 +20,10 @@ import {
 import LyricPlayer from '../common/PlayerLyrics/LyricPlayer.vue'
 import ShinyText from '../common/ShinyText.vue'
 const BackgroundRender = defineAsyncComponent(() => import('../common/AMLL/BackgroundRender.vue'))
+// 流体渐变背景（WebGL 主 + Canvas2D 兜底），仅在背景样式为 fluid 时加载
+const FluidBackground = defineAsyncComponent(
+  () => import('suth-fluid-bg').then((m) => m.FluidBackground)
+)
 import AudioVisualizer from '../common/AudioVisualizer.vue'
 import AudioVisualizerControls from '../common/AudioVisualizerControls.vue'
 
@@ -188,8 +192,19 @@ const {
 
 const {
   playerThemeColor,
+  coverPalette,
   playerPageStyle
 } = usePlayerTheme()
+
+/**
+ * 流体背景使用的调色板。
+ * 直接复用播放页已有的封面取色结果（同一份缓存），而不是让背景组件自己再去拉封面：
+ * 背景组件走的是 `<img crossOrigin>` + canvas 采样，在线 CDN 不返回 CORS 头时
+ * canvas 会被污染，只能退回中性灰。这里的颜色已经由主进程/本地缓存取好，稳定可用。
+ */
+const fluidBackgroundColors = computed(() =>
+  coverPalette.value.length ? coverPalette.value : [playerThemeColor.value]
+)
 
 const {
   currentTime,
@@ -367,11 +382,16 @@ const lyricsOffsetOptions = computed(() => {
  */
 const playbackRateOptions = computed(() => {
   const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
-  return rates.map((rate) => ({
-    label: rate === 1.0 ? `${rate}x（正常）` : `${rate}x`,
-    key: `playback-rate-${rate}`,
-    rate
-  }))
+  const active = settingsStore.playback.playbackRate
+  return rates.map((rate) => {
+    const current = Math.abs(rate - active) < 1e-3
+    const base = rate === 1.0 ? '1.0x（正常）' : `${rate}x`
+    return {
+      label: current ? `${base} · 当前` : base,
+      key: `playback-rate-${rate}`,
+      rate
+    }
+  })
 })
 
 /**
@@ -517,6 +537,22 @@ watch(
               :fps="settingsStore.playback.dynamicBackgroundFps"
               :audio-reactive="settingsStore.playback.dynamicBackgroundAudioReactive"
               :render-scale="settingsStore.playback.dynamicBackgroundRenderScale"
+            />
+            <div class="bg-mask"></div>
+          </template>
+          <!-- 流体渐变背景：颜色取封面主色，靠 domain warp 让色块持续弯曲流动 -->
+          <template v-else-if="settingsStore.playback.playerBackgroundStyle === 'fluid'">
+            <FluidBackground
+              :colors="fluidBackgroundColors"
+              color-source="theme"
+              :seed="player.currentSong?.id ?? 0"
+              :speed="settingsStore.playback.fluidBackgroundSpeed"
+              :blur="settingsStore.playback.fluidBackgroundBlur"
+              :intensity="settingsStore.playback.fluidBackgroundIntensity"
+              :vignette="settingsStore.playback.fluidBackgroundVignette"
+              :max-fps="settingsStore.playback.dynamicBackgroundFps"
+              :render-scale="settingsStore.playback.dynamicBackgroundRenderScale"
+              :paused="!(player.isPlaying && windowActive)"
             />
             <div class="bg-mask"></div>
           </template>

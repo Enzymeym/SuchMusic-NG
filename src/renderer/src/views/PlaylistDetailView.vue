@@ -993,16 +993,12 @@ onMounted(() => {
   gap: 24px;
   padding: 12px 20px;
   border-radius: 12px;
-  background: var(--n-card-color, rgba(255, 255, 255, 0.95));
+  background: color-mix(in srgb, var(--tint-surface) 95%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   backdrop-filter: blur(12px);
   min-width: 420px;
   max-width: 90vw;
   align-self: flex-start;
-}
-
-:root[data-theme='dark'] .batch-action-bar {
-  background: rgba(40, 40, 40, 0.95);
 }
 
 .batch-action-left {

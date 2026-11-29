@@ -58,7 +58,24 @@ export interface NeteaseArtistAlbum {
   publishTime: number
 }
 
-/** 网易云登录用户信息（含 VIP 与等级） */export interface NeteaseLoginProfile {
+/** 网易云榜单摘要（首页榜单卡片） */
+export interface NeteaseToplistSummary {
+  id: number
+  name: string
+  cover: string
+  updateFrequency: string
+  playCount: number
+}
+
+/** 网易云热门歌手摘要（首页歌手入口） */
+export interface NeteaseArtistSummary {
+  id: number
+  name: string
+  avatar: string
+  albumSize: number
+}
+
+/** 网易云登录用户信息（含 VIP 与等级） */ export interface NeteaseLoginProfile {
   nickname: string
   userId: string
   avatarUrl?: string
@@ -113,6 +130,22 @@ declare global {
         }>
       }
       audioEngine: any
+      /** 专辑过渡分析（一键分析） */
+      albumTransition: {
+        analyze: (payload: {
+          albumKey: string
+          albumName: string
+          albumArtist: string
+          tracks: Array<{ filePath: string; title: string }>
+          userTransitionMs: number
+          beatAlignEnabled: boolean
+        }) => Promise<{ started: boolean; error?: string }>
+        cancel: () => Promise<boolean>
+        get: (albumKey: string) => Promise<unknown | null>
+        clear: (albumKey: string) => Promise<boolean>
+        onProgress: (callback: (progress: unknown) => void) => () => void
+        onDone: (callback: (event: unknown) => void) => () => void
+      }
       /** 本地曲库（SQLite）与文件夹歌单 */
       library: {
         bootstrap: () => Promise<LibraryBootstrap>
@@ -220,6 +253,12 @@ declare global {
         ) => Promise<{ albums: NeteaseArtistAlbum[]; hasMore: boolean }>
         /** 专辑全部曲目（歌手页点击专辑按需拉取） */
         albumTracks: (id: number) => Promise<NeteaseSong[]>
+        /** 新歌速递（未登录可用，上限 30） */
+        newSongs: (limit?: number) => Promise<NeteaseSong[]>
+        /** 网易云榜单列表（只含摘要，曲目点击后再拉） */
+        toplists: (limit?: number) => Promise<NeteaseToplistSummary[]>
+        /** 热门歌手（首页歌手入口） */
+        topArtists: (limit?: number) => Promise<NeteaseArtistSummary[]>
       }
       cache: {
         getInfo: () => Promise<{
@@ -284,10 +323,10 @@ declare global {
           plugin?: import('../shared/plugin/types').V2PluginSummary
           error?: string
         }>
-        /** 统一导入：自动识别 v2 / 洛雪 / 澜音 */
+        /** 统一导入：自动识别 v2 / 洛雪 / 澜音 / MusicFree */
         importFile: (filePath: string) => Promise<{
           success: boolean
-          kind?: 'v2' | 'lx' | 'ceru'
+          kind?: 'v2' | 'lx' | 'ceru' | 'ceru3' | 'musicfree'
           plugin?: import('../shared/plugin/types').V2PluginSummary
           info?: any
           error?: string
@@ -354,7 +393,7 @@ declare global {
         selectFile: () => Promise<{ success: boolean; filePath?: string; canceled?: boolean }>
         inspect: (filePath: string) => Promise<{
           success: boolean
-          kind?: 'lx' | 'ceru'
+          kind?: 'lx' | 'ceru' | 'ceru3' | 'musicfree'
           name?: string
           version?: string
           error?: string
@@ -379,9 +418,7 @@ declare global {
           sources?: import('../shared/plugin/types').SearchSource[]
           error?: string
         }>
-        search: (
-          req: any
-        ) => Promise<{
+        search: (req: any) => Promise<{
           success: boolean
           items?: any[]
           nextCursor?: string

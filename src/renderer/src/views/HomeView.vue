@@ -32,6 +32,10 @@ import { usePlaylistStore } from '../stores/playlistStore'
 type NeteaseSong = Awaited<ReturnType<typeof window.api.netease.dailySongs>>[number]
 /** 网易云歌单摘要 */
 type NeteasePlaylist = Awaited<ReturnType<typeof window.api.netease.recommendPlaylists>>[number]
+/** 网易云榜单摘要 */
+type NeteaseToplist = Awaited<ReturnType<typeof window.api.netease.toplists>>[number]
+/** 网易云热门歌手摘要 */
+type NeteaseTopArtist = Awaited<ReturnType<typeof window.api.netease.topArtists>>[number]
 
 const message = useMessage()
 const router = useRouter()
@@ -109,6 +113,13 @@ const homePlaylists = ref<
 >([])
 /** 收藏歌单数量（登录取网易云，未登录取本地） */
 const favoritedPlaylistCount = ref(0)
+
+/** 网易云「新歌速递」 */
+const newSongs = ref<PlayerSong[]>([])
+/** 网易云榜单（只到卡片层，点击才拉曲目） */
+const toplists = ref<NeteaseToplist[]>([])
+/** 网易云热门歌手 */
+const topArtists = ref<NeteaseTopArtist[]>([])
 
 const homeLoading = ref(true)
 /** 正在执行中的快捷入口（避免重复点击） */
@@ -215,13 +226,28 @@ async function loadHomeData(force = false): Promise<void> {
   const playlistsTask = window.api.netease
     .recommendPlaylists(6)
     .catch(() => [] as NeteasePlaylist[])
+  const newSongsTask = window.api.netease.newSongs(12).catch(() => [] as NeteaseSong[])
+  const toplistsTask = window.api.netease.toplists(6).catch(() => [] as NeteaseToplist[])
+  const artistsTask = window.api.netease.topArtists(12).catch(() => [] as NeteaseTopArtist[])
 
-  const [status, daily, playlists] = await Promise.all([statusTask, dailyTask, playlistsTask])
+  const [status, daily, playlists, freshSongs, charts, artists] = await Promise.all([
+    statusTask,
+    dailyTask,
+    playlistsTask,
+    newSongsTask,
+    toplistsTask,
+    artistsTask
+  ])
 
   if (status) {
     neteaseProfile.value = status.loggedIn ? status.profile || null : null
   }
   if (daily.length) dailyPool.value = daily.map(neteaseToPlayerSong)
+
+  // 扩展板块：接口失败或返回空时各自留空，页面自然不渲染该区块
+  if (freshSongs.length) newSongs.value = freshSongs.map(neteaseToPlayerSong)
+  if (charts.length) toplists.value = charts
+  if (artists.length) topArtists.value = artists
 
   if (playlists.length) {
     homePlaylists.value = playlists.map((item) => ({
@@ -487,6 +513,53 @@ async function playHomePlaylist(item: (typeof homePlaylists.value)[number]): Pro
   }
 }
 
+// ==================== 新歌速递 / 榜单 / 热门歌手 ====================
+
+/** 点击新歌卡片：以整批新歌为队列，从该首开始播 */
+function playNewSongAt(index: number): void {
+  playPool(newSongs.value, index)
+}
+
+/** 播放量格式：亿 / 万，卡片上只显示一位小数 */
+function formatPlayCount(count: number): string {
+  if (!count) return ''
+  if (count >= 100_000_000) return `${(count / 100_000_000).toFixed(1)} 亿`
+  if (count >= 10_000) return `${(count / 10_000).toFixed(1)} 万`
+  return String(count)
+}
+
+/** 点击榜单卡片：拉该榜单（本质是歌单）全部曲目后整队播放 */
+async function playToplist(item: NeteaseToplist): Promise<void> {
+  const key = `top-${item.id}`
+  if (playlistLoadingKey.value) return
+  playlistLoadingKey.value = key
+  try {
+    const songs = await window.api.netease.playlistTracks(item.id)
+    const pool = songs.map(neteaseToPlayerSong)
+    if (!pool.length) {
+      message.warning('这个榜单暂时拉不到曲目')
+      return
+    }
+    playPool(pool, 0)
+    message.success(`已开始播放「${item.name}」· ${pool.length} 首`)
+  } catch (e) {
+    console.error('[HomeView] 加载榜单失败:', e)
+    message.error('加载榜单失败')
+  } finally {
+    playlistLoadingKey.value = null
+  }
+}
+
+/** 点击热门歌手：进入该歌手的网易云详情页（复用搜索页的 ?wy= 传参方式） */
+function openArtist(artist: NeteaseTopArtist): void {
+  if (!artist?.name) return
+  router.push({
+    name: 'singer-detail',
+    params: { name: artist.name },
+    query: { wy: String(artist.id) }
+  })
+}
+
 // ==================== 生命周期 ====================
 
 onMounted(() => {
@@ -664,6 +737,34 @@ onUnmounted(() => {
         </n-grid>
       </section>
 
+      <!-- 新歌速递 -->
+      <section v-if="newSongs.length" class="section">
+        <div class="section-header">
+          <h3 class="section-title">新歌速递</h3>
+          <p class="section-desc">网易云刚上架的 {{ newSongs.length }} 首新歌</p>
+        </div>
+        <n-grid cols="2 m:3 l:6" responsive="screen" :x-gap="12" :y-gap="12">
+          <n-grid-item v-for="(song, index) in newSongs" :key="String(song.id)">
+            <n-card
+              class="playlist-card"
+              :bordered="false"
+              hoverable
+              content-style="padding: 10px;"
+              @click="playNewSongAt(index)"
+            >
+              <div class="playlist-cover">
+                <img :src="song.cover" alt="" loading="lazy" />
+                <div class="playlist-cover-mask">
+                  <n-icon size="24"><i class="mgc_play_fill"></i></n-icon>
+                </div>
+              </div>
+              <div class="playlist-title">{{ song.title }}</div>
+              <div class="playlist-count">{{ song.artist }}</div>
+            </n-card>
+          </n-grid-item>
+        </n-grid>
+      </section>
+
       <!-- 专属歌单 -->
       <section class="section">
         <div class="section-header">
@@ -697,28 +798,88 @@ onUnmounted(() => {
           description="暂无推荐歌单"
         />
       </section>
+
+      <!-- 网易云榜单 -->
+      <section v-if="toplists.length" class="section">
+        <div class="section-header">
+          <h3 class="section-title">网易云榜单</h3>
+          <p class="section-desc">实时更新的官方榜，点开即整榜播放</p>
+        </div>
+        <n-grid cols="1 m:2 l:3" responsive="screen" :x-gap="12" :y-gap="10">
+          <n-grid-item v-for="item in toplists" :key="item.id">
+            <n-card
+              class="track-card chart-card"
+              :bordered="false"
+              hoverable
+              content-style="padding: 10px 14px;"
+              @click="playToplist(item)"
+            >
+              <div class="chart-inner">
+                <div class="chart-cover">
+                  <img :src="item.cover" alt="" loading="lazy" />
+                  <div class="chart-mask">
+                    <n-spin v-if="playlistLoadingKey === `top-${item.id}`" :size="18" />
+                    <n-icon v-else size="22"><i class="mgc_play_fill"></i></n-icon>
+                  </div>
+                </div>
+                <div class="chart-text">
+                  <span class="chart-name">{{ item.name }}</span>
+                  <span class="chart-meta">
+                    {{ item.updateFrequency || '实时更新' }}
+                    <template v-if="item.playCount">
+                      · {{ formatPlayCount(item.playCount) }}次播放
+                    </template>
+                  </span>
+                </div>
+                <n-icon size="15" class="chart-arrow">
+                  <i class="mgc_right_line"></i>
+                </n-icon>
+              </div>
+            </n-card>
+          </n-grid-item>
+        </n-grid>
+      </section>
+
+      <!-- 热门歌手 -->
+      <section v-if="topArtists.length" class="section">
+        <div class="section-header">
+          <h3 class="section-title">热门歌手</h3>
+          <p class="section-desc">网易云正在热播的歌手，点开看全部作品</p>
+        </div>
+        <div class="artist-row">
+          <div
+            v-for="artist in topArtists"
+            :key="artist.id"
+            class="artist-item"
+            @click="openArtist(artist)"
+          >
+            <span class="artist-avatar">
+              <img :src="coverOf(artist.avatar, 160)" alt="" loading="lazy" />
+            </span>
+            <span class="artist-name">{{ artist.name }}</span>
+          </div>
+        </div>
+      </section>
     </n-scrollbar>
   </div>
 </template>
 
 <style scoped>
 /*
- * 统一表面色：深色下用极轻的白色叠加，浅色下用极轻的黑色叠加，
- * 与全局「近黑底色 + 半透明柔光」的观感保持一致，不引入新的视觉体系。
+ * 统一表面色：走全局叠层变量（--tint-overlay*）。
+ * 默认值 = 深色极轻白叠加 / 浅色极轻黑叠加（与改造前一致）；
+ * 开启全局着色后这三个变量会带上封面主色相，首页卡片随之一起变色。
  */
 .home-view {
-  --home-surface: rgba(255, 255, 255, 0.045);
-  --home-surface-hover: rgba(255, 255, 255, 0.075);
-  --home-border: rgba(255, 255, 255, 0.075);
+  --home-surface: var(--tint-overlay);
+  --home-surface-hover: var(--tint-overlay-hover);
+  --home-border: var(--tint-border-soft);
   --home-text: rgba(255, 255, 255, 0.92);
   --home-text-weak: rgba(255, 255, 255, 0.5);
   height: 100%;
 }
 
 html[data-theme='light'] .home-view {
-  --home-surface: rgba(0, 0, 0, 0.028);
-  --home-surface-hover: rgba(0, 0, 0, 0.05);
-  --home-border: rgba(0, 0, 0, 0.08);
   --home-text: rgba(0, 0, 0, 0.86);
   --home-text-weak: rgba(0, 0, 0, 0.45);
 }
@@ -1274,6 +1435,130 @@ html[data-theme='light'] .hero-tag {
   margin-top: 3px;
   font-size: 11px;
   color: var(--home-text-weak);
+}
+
+/* ===== 网易云榜单 ===== */
+.chart-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.chart-cover {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--home-surface-hover);
+}
+
+.chart-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.chart-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.34);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.chart-card:hover .chart-mask {
+  opacity: 1;
+}
+
+.chart-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chart-name {
+  font-size: 13.5px;
+  color: var(--home-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-meta {
+  font-size: 11.5px;
+  color: var(--home-text-weak);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-arrow {
+  color: var(--home-text-weak);
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+.chart-card:hover .chart-arrow {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+/* ===== 热门歌手 ===== */
+.artist-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 14px 10px;
+}
+
+.artist-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.artist-avatar {
+  width: 100%;
+  max-width: 84px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid var(--home-border);
+  background: var(--home-surface-hover);
+  transition: transform 0.25s;
+}
+
+.artist-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.artist-item:hover .artist-avatar {
+  transform: translateY(-2px);
+}
+
+.artist-name {
+  font-size: 12px;
+  color: var(--home-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== 响应式 ===== */

@@ -221,6 +221,8 @@ const menuOptions: MenuOption[] = [
 .nav-scroll {
   flex: 1;
   overflow-y: auto;
+  /* 预留 4px 滚动条占位（与下方 thumb 宽度一致），避免出现时导航文字横移 */
+  scrollbar-gutter: stable;
   padding: 0 3px;
 }
 
@@ -463,11 +465,11 @@ html[data-theme='dark'] .capsule-item.active {
 }
 
 .playlist-item:hover {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: var(--tint-overlay-hover);
 }
 
 .playlist-item.active {
-  background-color: #e0e0e0;
+  background-color: var(--tint-surface-muted);
   font-weight: 500;
 }
 
@@ -485,13 +487,25 @@ html[data-theme='dark'] .capsule-item.active {
   text-overflow: ellipsis;
 }
 
-/* Custom scrollbar for webkit */
+/* 侧栏滚动条比全局更细（4px），颜色跟随主题 */
 .nav-scroll::-webkit-scrollbar {
   width: 4px;
 }
 
 .nav-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.1);
+  background-color: rgba(0, 0, 0, 0.12);
   border-radius: 2px;
+}
+
+.nav-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.26);
+}
+
+html[data-theme='dark'] .nav-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme='dark'] .nav-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.28);
 }
 </style>

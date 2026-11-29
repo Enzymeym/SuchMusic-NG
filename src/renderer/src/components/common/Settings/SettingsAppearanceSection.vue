@@ -65,6 +65,19 @@ const currentThemeColor = computed(() => {
   return settingsStore.appearance.customThemeColor || '#2C8EFD'
 })
 
+// 主题色控件是否被锁：跟随封面 / 全局着色 时主色都由封面决定，手动选色不起作用
+const themeColorLocked = computed(
+  () => settingsStore.appearance.themeColorFollowsCover || settingsStore.appearance.globalTintEnabled
+)
+
+// 全局着色强度：仓库里存 0-1，界面按 0-100 展示
+const globalTintStrengthPercent = computed({
+  get: () => Math.round((settingsStore.appearance.globalTintStrength ?? 0.65) * 100),
+  set: (value: number) => {
+    settingsStore.appearance.globalTintStrength = Math.min(1, Math.max(0, value / 100))
+  }
+})
+
 // 选择预设时应用对应主题色（非自定义时立即生效）
 const handlePresetChange = (presetValue: string) => {
   settingsStore.appearance.themeColorPreset = presetValue
@@ -259,6 +272,53 @@ const handleCustomColorChange = (color: string | null) => {
 
     <n-card
       class="setting-item"
+      :class="{ 'setting-item--highlight': props.highlightKey === 'appearance.globalTintEnabled' }"
+      data-setting-key="appearance.globalTintEnabled"
+      :bordered="true"
+      size="small"
+      :style="{ backgroundColor: settingItemBgColor, borderColor: settingItemBorderColor }"
+    >
+      <div class="setting-row">
+        <div class="setting-label">
+          <div class="main-label">全局着色</div>
+          <div class="sub-label">
+            从当前歌曲封面提取色彩，为窗口背景、侧栏底栏、卡片与所有控件生成统一配色
+          </div>
+        </div>
+        <n-switch v-model:value="settingsStore.appearance.globalTintEnabled" />
+      </div>
+    </n-card>
+
+    <n-card
+      v-if="settingsStore.appearance.globalTintEnabled"
+      class="setting-item"
+      :class="{ 'setting-item--highlight': props.highlightKey === 'appearance.globalTintStrength' }"
+      data-setting-key="appearance.globalTintStrength"
+      :bordered="true"
+      size="small"
+      :style="{ backgroundColor: settingItemBgColor, borderColor: settingItemBorderColor }"
+    >
+      <div class="setting-row">
+        <div class="setting-label">
+          <div class="main-label">着色强度</div>
+          <div class="sub-label">数值越高，封面色对背景与面板的渗透越明显</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; min-width: 260px">
+          <n-slider
+            v-model:value="globalTintStrengthPercent"
+            :min="0"
+            :max="100"
+            :step="5"
+            :tooltip="false"
+            style="width: 180px"
+          />
+          <span class="time-text">{{ globalTintStrengthPercent }}%</span>
+        </div>
+      </div>
+    </n-card>
+
+    <n-card
+      class="setting-item"
       :class="{ 'setting-item--highlight': props.highlightKey === 'appearance.themeMode' }"
       data-setting-key="appearance.themeMode"
       :bordered="true"
@@ -289,13 +349,13 @@ const handleCustomColorChange = (color: string | null) => {
     >
       <div class="setting-row">
         <div class="setting-label">
-          <div class="main-label" :style="settingsStore.appearance.themeColorFollowsCover ? { color: 'var(--n-text-color-disabled)' } : {}">主题颜色预设</div>
-          <div class="sub-label" :style="settingsStore.appearance.themeColorFollowsCover ? { color: 'var(--n-text-color-disabled)' } : {}">选择一个预设主题主色或使用自定义</div>
+          <div class="main-label" :style="themeColorLocked ? { color: 'var(--n-text-color-disabled)' } : {}">主题颜色预设</div>
+          <div class="sub-label" :style="themeColorLocked ? { color: 'var(--n-text-color-disabled)' } : {}">选择一个预设主题主色或使用自定义</div>
         </div>
         <n-select
           v-model:value="settingsStore.appearance.themeColorPreset"
           :options="themePresetOptions"
-          :disabled="settingsStore.appearance.themeColorFollowsCover"
+          :disabled="themeColorLocked"
           style="width: 200px"
           @update:value="handlePresetChange"
         />
@@ -313,8 +373,8 @@ const handleCustomColorChange = (color: string | null) => {
     >
       <div class="setting-row" style="align-items: flex-start;">
         <div class="setting-label">
-          <div class="main-label" :style="settingsStore.appearance.themeColorFollowsCover ? { color: 'var(--n-text-color-disabled)' } : {}">自定义主题色</div>
-          <div class="sub-label" :style="settingsStore.appearance.themeColorFollowsCover ? { color: 'var(--n-text-color-disabled)' } : {}">设置自定义主题色</div>
+          <div class="main-label" :style="themeColorLocked ? { color: 'var(--n-text-color-disabled)' } : {}">自定义主题色</div>
+          <div class="sub-label" :style="themeColorLocked ? { color: 'var(--n-text-color-disabled)' } : {}">设置自定义主题色</div>
         </div>
         <div
           style="
@@ -329,7 +389,7 @@ const handleCustomColorChange = (color: string | null) => {
             :value="currentThemeColor"
             :modes="['hex']"
             size="small"
-            :disabled="settingsStore.appearance.themeColorFollowsCover"
+            :disabled="themeColorLocked"
             :show-alpha="false"
             @update:value="handleCustomColorChange"
           />

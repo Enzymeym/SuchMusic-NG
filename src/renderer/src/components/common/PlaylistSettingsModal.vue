@@ -477,31 +477,22 @@ const handleDelete = () => {
 .modal-footer {
   margin-top: auto;
   padding: 12px 20px;
-  background: #f9f9f9;
+  background: var(--tint-surface-sunken);
   display: flex;
   flex-direction: column;
   gap: 16px;
-  border-top: 1px solid #eee;
-}
-
-html[data-theme='dark'] .modal-footer {
-  background: #2a2a2a;
-  border-top-color: #333;
+  border-top: 1px solid var(--tint-divider);
 }
 
 .tabs {
   display: flex;
   justify-content: center;
   gap: 4px;
-  background: #eee;
+  background: var(--tint-surface-sunken);
   padding: 4px;
   border-radius: 8px;
   align-self: center;
   width: 100%;
-}
-
-html[data-theme='dark'] .tabs {
-  background: #333;
 }
 
 .tab-item {
@@ -516,15 +507,10 @@ html[data-theme='dark'] .tabs {
 }
 
 .tab-item.active {
-  background: #fff;
-  color: #333;
+  background: var(--tint-surface);
+  color: var(--tint-text-1);
   font-weight: 500;
   box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-}
-
-html[data-theme='dark'] .tab-item.active {
-  background: #444;
-  color: #fff;
 }
 
 .actions {

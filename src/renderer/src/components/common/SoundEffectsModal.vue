@@ -25,7 +25,7 @@ import {
   computeVirtualBassDrive,
   getStrengthPreset
 } from '../../audio/virtual-bass-presets'
-import { isWasapiExclusiveMode } from '../../utils/audioOutputModeManager'
+import { isWasapiExclusiveMode, isWebAudioMode } from '../../utils/audioOutputModeManager'
 import {
   computeEqLoudnessDb,
   LOUDNESS_COMP_MIN_DB,
@@ -166,7 +166,7 @@ function handleDeletePreset(presetId: string) {
   message.success(`已删除预设「${target.name}」`)
 }
 
-const isWebAudioOutput = computed(() => settingsStore.playback.audioOutputMode === 'webaudio')
+const isWebAudioOutput = computed(() => isWebAudioMode())
 
 /**
  * 输出设备名。Web Audio 模式下明确显示为系统默认输出，
@@ -909,7 +909,19 @@ const mbcEnabled = computed<boolean>({
 })
 const mbcBands = ref(2)
 const mbcExpanded = ref(false)
-const mbcStatus = computed(() => `${mbcBands.value}段: ${audioEngine.compressor.value.ratio.toFixed(1)}:1`)
+
+/**
+ * 实时增益衰减后缀（负 dB，保留一位小数）。
+ * 只在真正压到信号时显示：静音/未触发时读数是 0，挂个「GR 0.0 dB」纯属噪音。
+ */
+const formatGainReduction = (gr: number): string =>
+  Number.isFinite(gr) && gr <= -0.05 ? ` · GR ${gr.toFixed(1)} dB` : ''
+
+const mbcStatus = computed(
+  () =>
+    `${mbcBands.value}段: ${audioEngine.compressor.value.ratio.toFixed(1)}:1` +
+    formatGainReduction(audioEngine.compressorGR.value)
+)
 
 const mbcParams = computed(() => [
   {
@@ -963,7 +975,9 @@ const limiterEnabled = computed<boolean>({
 })
 const limiterExpanded = ref(false)
 const limiterStatus = computed(
-  () => `${audioEngine.limiter.value.ceiling} dB : ${audioEngine.limiter.value.ratio ?? 20}:1`
+  () =>
+    `${audioEngine.limiter.value.ceiling} dB : ${audioEngine.limiter.value.ratio ?? 20}:1` +
+    formatGainReduction(audioEngine.limiterGR.value)
 )
 
 // 全部参数直接写入 DSP 链（仅 Web Audio 模式生效），不再是只改本地 ref 的假接线

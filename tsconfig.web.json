@@ -6,6 +6,8 @@
     "src/renderer/src/**/*.vue",
     "src/preload/*.d.ts",
     "src/shared/**/*",
+    "packages/suth-lyric-kit/src/**/*",
+    "packages/suth-fluid-bg/src/**/*",
     "cr-music-source-paid-1772964041307.js"
   ],
   "compilerOptions": {
@@ -14,6 +16,12 @@
     "paths": {
       "@renderer/*": [
         "src/renderer/src/*"
+      ],
+      "suth-lyric-kit": [
+        "packages/suth-lyric-kit/src/index.ts"
+      ],
+      "suth-fluid-bg": [
+        "packages/suth-fluid-bg/src/index.ts"
       ]
     }
   }

@@ -21,6 +21,15 @@ import { WebAudioDspChain } from './web-audio-dsp'
 import { computeVirtualBassDrive } from './virtual-bass-presets'
 import { isWebAudioMode, isWasapiExclusiveMode } from '../utils/audioOutputModeManager'
 
+/** 渐入时长（毫秒）：播放 / 恢复播放 / 非智能过渡切歌起播 */
+const FADE_IN_MS = 260
+/** 渐出时长（毫秒）：暂停前淡出 */
+const FADE_OUT_MS = 220
+/** 切歌时旧曲淡出时长（毫秒）：比暂停更短，避免切歌手感变拖沓 */
+const FADE_SWITCH_OUT_MS = 180
+/** 包络步进间隔（毫秒）：16ms ≈ 一帧，听感上等同于线性斜坡 */
+const FADE_STEP_MS = 16
+
 class AudioEngine {
   private onEndedRef: (() => void) | null = null
   private currentVolume = 1.0
@@ -32,6 +41,45 @@ class AudioEngine {
    * 「低音量补偿」判断的是人耳实际听到的响度，因此要计入系统音量。
    */
   private loudnessSystemVolume: number | null = null
+
+  // ====== 非智能过渡态的音量包络 ======
+  //
+  // 智能过渡（交叉淡化）之外的所有音量变化都走这套包络：播放/恢复播放渐入、
+  // 暂停与切歌渐出、非智能过渡切歌时新曲渐入。包络是乘在「用户音量 × 增强 ×
+  // 按曲增益」之上的独立系数，因而不改用户音量语义，也不会写坏持久化值。
+  //
+  // Web Audio 与 WASAPI 共用同一条步进曲线（16ms/步）：Web Audio 步进写
+  // GainNode 足够平滑且无需额外节点，WASAPI 只能经 IPC 改音量，步进是唯一
+  // 不改原生的做法。`fadeGeneration` 用于打断进行中的淡变（新的淡变/播放/
+  // 停止都会自增），避免两条曲线互相覆盖。
+  private fadeEnv = 1
+  private fadeGeneration = 0
+  /**
+   * 本曲自然播放结束的时刻（0 = 未结束）：自然结束后的「切歌」无需再淡出（此时
+   * 本来就没声）。用时间戳而非布尔量，避免切歌被取消（isChangingSong 早退）后
+   * 标志长期残留，把之后一次真正的手动切歌误判成自然结束。
+   */
+  private trackEndedAt = 0
+  /** 自然结束标记的有效期（毫秒）：超过后视为过期，不再影响切歌淡出 */
+  private static readonly ENDED_FLAG_TTL_MS = 3000
+
+  // ====== WASAPI 智能过渡状态 ======
+  //
+  // 原生引擎的双槽淡化是在设备回调里逐样本混音的，渲染层无法访问那两路音频，
+  // 因此这里维护三样东西：
+  //  - `wasapiNextBuffer`：**仅供分析**（BPM/调性/人声起点）的解码结果，原生侧
+  //    另行按路径解码，两者互不干扰；
+  //  - `wasapiNextPrepared`：原生预载是否成功（决定 beginCrossfade 是否可用）；
+  //  - `wasapiCrossfading`：淡化进行中，供控制器去重与 UI 展示。
+  //
+  // 分析用 AudioContext 是独立的、从不连到 destination 的实例：它只做
+  // decodeAudioData，不影响输出设备，也不会因为 WASAPI 模式而没有声音。
+  private analysisCtx: AudioContext | null = null
+  private wasapiNextBuffer: AudioBuffer | null = null
+  private wasapiNextPrepared = false
+  private wasapiCrossfading = false
+  private crossfadeCompleteCb: (() => void) | null = null
+  private crossfadeUnsub: (() => void) | null = null
 
   private getApi() {
     return (window as any).api?.audioEngine
@@ -74,9 +122,7 @@ class AudioEngine {
    */
   public setLoudnessSystemVolume(volume: number | null): void {
     const next =
-      volume == null || !Number.isFinite(volume)
-        ? null
-        : Math.max(0, Math.min(1, volume))
+      volume == null || !Number.isFinite(volume) ? null : Math.max(0, Math.min(1, volume))
     if (this.loudnessSystemVolume === next) return
     this.loudnessSystemVolume = next
     this.syncLoudnessVolume()
@@ -94,6 +140,82 @@ class AudioEngine {
     }
   }
 
+  /** 懒创建只用于解码分析的 AudioContext（不接 destination） */
+  private ensureAnalysisContext(): AudioContext | null {
+    if (this.analysisCtx) return this.analysisCtx
+    try {
+      const Ctor = (window as any).AudioContext || (window as any).webkitAudioContext
+      if (!Ctor) return null
+      this.analysisCtx = new Ctor() as AudioContext
+      return this.analysisCtx
+    } catch (err) {
+      console.warn('[AudioEngine] 创建分析用 AudioContext 失败:', err)
+      return null
+    }
+  }
+
+  /** 原生淡化收尾事件只订阅一次；切到 Web Audio 模式后该通道不会再触发 */
+  private ensureCrossfadeSubscription(): void {
+    if (this.crossfadeUnsub) return
+    const api = this.getApi()
+    if (!api?.onCrossfadeComplete) return
+    this.crossfadeUnsub = api.onCrossfadeComplete(() => {
+      this.wasapiCrossfading = false
+      this.wasapiNextPrepared = false
+      this.wasapiNextBuffer = null
+      try {
+        this.crossfadeCompleteCb?.()
+      } catch (err) {
+        console.error('[AudioEngine] 淡化完成回调异常:', err)
+      }
+    })
+  }
+
+  /**
+   * 原生侧预载下一曲到空闲槽（WASAPI 模式）。
+   *
+   * 必须在 `beginCrossfade` 之前调用：原生淡化的 B 路是解码线程按路径直接
+   * 解码的，不接受 PCM 推流，所以这里只传路径 + 起始偏移。
+   */
+  public async prepareNextTrack(
+    filePath: string,
+    startOffsetMs = 0,
+    stretchRatio = 1,
+    opts?: { pitchScale?: number; stretchHeadSec?: number }
+  ): Promise<boolean> {
+    if (isWebAudioMode()) return true
+    const api = this.getApi()
+    if (!api?.prepareNext) return false
+    try {
+      const res = await api.prepareNext(
+        filePath,
+        Math.max(0, Math.round(startOffsetMs)),
+        stretchRatio,
+        opts?.pitchScale ?? 1,
+        opts?.stretchHeadSec ?? 10
+      )
+      this.wasapiNextPrepared = res?.success === true
+      if (!this.wasapiNextPrepared) {
+        console.warn('[AudioEngine] 预载下一曲失败:', res?.error)
+      }
+      return this.wasapiNextPrepared
+    } catch (err) {
+      console.warn('[AudioEngine] 预载下一曲异常:', err)
+      this.wasapiNextPrepared = false
+      return false
+    }
+  }
+
+  /** 取消正在进行的原生交叉淡化（手动切歌 / 暂停时调用） */
+  public cancelCrossfade(): void {
+    if (isWebAudioMode()) return
+    if (!this.wasapiCrossfading) return
+    this.wasapiCrossfading = false
+    this.wasapiNextPrepared = false
+    const api = this.getApi()
+    api?.cancelCrossfade?.().catch?.(() => {})
+  }
+
   // 确保引擎初始化
   public async ensureContext(): Promise<void> {
     if (isWebAudioMode()) return // Web Audio 无需初始化 Rust 引擎
@@ -109,54 +231,104 @@ class AudioEngine {
     }
   }
 
-  // 停止当前播放
+  /**
+   * 立即停止当前播放（不做淡出）。
+   *
+   * 停止会把包络复位到 0 并同步到下层：这样后续任何起播（play / 重新加载）
+   * 都会先经过 fadeIn，不会以旧音量硬切出声。
+   */
   public async stop(): Promise<void> {
+    this.fadeGeneration++
+    this.fadeEnv = 0
+    this.trackEndedAt = 0
     if (isWebAudioMode()) {
       webAudioOutputEngine.stop()
+      await this.applyEffectiveVolume()
       return
     }
     const api = this.getApi()
     if (!api) return
+    this.cancelCrossfade()
     await api.stop().catch((err) => {
       console.error('[AudioEngine] stop failed:', err)
     })
+    if (api.getEngineId?.()) await this.applyEffectiveVolume()
+  }
+
+  /**
+   * 淡出后停止：切歌时先让旧曲平滑收尾再换源，替代硬切。
+   * 本曲已自然播放结束时跳过淡出（此时已无音频输出，淡出只是白等）。
+   */
+  public async stopWithFade(durationMs: number = FADE_SWITCH_OUT_MS): Promise<void> {
+    const ended =
+      this.trackEndedAt > 0 && Date.now() - this.trackEndedAt < AudioEngine.ENDED_FLAG_TTL_MS
+    this.trackEndedAt = 0
+    if (!ended) {
+      const playing = await this.isCurrentlyPlaying().catch(() => false)
+      if (playing) await this.runFade(0, durationMs)
+    }
+    await this.stop()
   }
 
   // 淡出并停止
   public async fadeOutAndStop(durationMs: number): Promise<void> {
-    if (isWebAudioMode()) {
-      const steps = 10
-      const stepDelay = durationMs / steps
-      const effectiveVol = this.currentVolume * this.volumeBoost
-      for (let i = steps; i >= 0; i--) {
-        webAudioOutputEngine.setVolume(effectiveVol * (i / steps))
-        await new Promise((resolve) => setTimeout(resolve, stepDelay))
-      }
-      webAudioOutputEngine.stop()
-      return
+    const done = await this.runFade(0, durationMs)
+    if (!done) return
+    await this.stop()
+  }
+
+  /**
+   * 渐入到当前有效音量（播放 / 恢复播放 / 非智能过渡切歌起播）。
+   * 与智能过渡的交叉淡化互斥：淡化进行中不应调用（调用方负责先中断过渡）。
+   */
+  public async fadeIn(durationMs: number = FADE_IN_MS): Promise<void> {
+    this.trackEndedAt = 0
+    await this.runFade(1, durationMs)
+  }
+
+  /** 渐出到静音（暂停前），不改变播放状态 */
+  public async fadeOut(durationMs: number = FADE_OUT_MS): Promise<boolean> {
+    return this.runFade(0, durationMs)
+  }
+
+  /** 标记本曲已自然播放结束（结束回调里调用），供 stopWithFade 跳过无意义的淡出 */
+  public markTrackEnded(): void {
+    this.trackEndedAt = Date.now()
+  }
+
+  /**
+   * 音量包络步进。
+   * @returns 是否完整走完（被新的淡变/播放/停止打断时返回 false）
+   */
+  private async runFade(target: number, durationMs: number): Promise<boolean> {
+    const generation = ++this.fadeGeneration
+    const start = this.fadeEnv
+    const end = Math.max(0, Math.min(1, target))
+    const dur = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0
+
+    if (dur === 0 || Math.abs(end - start) < 0.001) {
+      this.fadeEnv = end
+      await this.applyEffectiveVolume()
+      return true
     }
-    const api = this.getApi()
-    if (!api) return
-    try {
-      const currentVol = await api.getVolume().catch(() => 1)
-      const steps = 10
-      const stepDelay = durationMs / steps
-      const volStep = currentVol / steps
-      for (let i = steps; i >= 0; i--) {
-        await api.setVolume(volStep * i)
-        await new Promise((resolve) => setTimeout(resolve, stepDelay))
-      }
-      await api.stop()
-      await api.setVolume(currentVol)
-    } catch {
-      await api.stop().catch((err) => {
-        console.error('[AudioEngine] fadeOutAndStop cleanup failed:', err)
-      })
+
+    const steps = Math.max(1, Math.round(dur / FADE_STEP_MS))
+    const stepMs = dur / steps
+    for (let i = 1; i <= steps; i++) {
+      if (this.fadeGeneration !== generation) return false
+      this.fadeEnv = start + (end - start) * (i / steps)
+      await this.applyEffectiveVolume()
+      if (i < steps) await new Promise((resolve) => setTimeout(resolve, stepMs))
     }
+    return this.fadeGeneration === generation
   }
 
   // 暂停播放
   public async pause(): Promise<void> {
+    // 非智能过渡态：先平滑淡出再挂起（淡出期间仍在正常播放，只是音量下降），
+    // 避免直接 suspend/暂停造成的硬切。被新的淡变或播放打断时不继续暂停。
+    const done = await this.runFade(0, FADE_OUT_MS)
+    if (!done) return
     if (isWebAudioMode()) {
       webAudioOutputEngine.pause()
       return
@@ -170,19 +342,30 @@ class AudioEngine {
 
   // 恢复播放
   public async play(): Promise<boolean> {
+    // 仅当引擎当前没有在播放时（暂停后恢复 / 停止后首播）才把包络归零，
+    // 让本次起播从静音平滑淡入；已在播放时调用 play 属于续播/幂等，不能重来一遍淡入。
+    const wasPlaying = await this.isCurrentlyPlaying().catch(() => false)
+    if (!wasPlaying) {
+      this.fadeGeneration++
+      this.fadeEnv = 0
+      await this.applyEffectiveVolume()
+    }
+
     if (isWebAudioMode()) {
-      // Web Audio: 暂停状态 → 恢复；否则视为全新播放（由 audioPlayerManager 触发）
+      let ok = false
       if (webAudioOutputEngine.isPaused) {
-        return webAudioOutputEngine.resume()
+        ok = await webAudioOutputEngine.resume()
       } else if (!webAudioOutputEngine.isPlaying && webAudioOutputEngine.isReady) {
         // 引擎已加载但处于"非暂停、未播放"状态（歌曲自然结束 / stop 后）：
         // 从当前位置重新播放，避免 UI 显示播放中而引擎静默的卡死状态
-        return webAudioOutputEngine.play(webAudioOutputEngine.getPositionMs() / 1000)
+        ok = await webAudioOutputEngine.play(webAudioOutputEngine.getPositionMs() / 1000)
       } else {
         // 未加载任何音频（如重启后恢复失败）：返回 false，
         // 让调用方（togglePlay）走重新加载兜底，避免 UI 显示播放中但无声
         return false
       }
+      if (ok) void this.fadeIn()
+      return ok
     }
     const api = this.getApi()
     if (!api) return false
@@ -192,6 +375,7 @@ class AudioEngine {
       if (result === false || (result && typeof result === 'object' && result.success === false)) {
         return false
       }
+      void this.fadeIn()
       return true
     } catch {
       return false
@@ -288,7 +472,10 @@ class AudioEngine {
      *  - 0 ~ 12% 这一整段滑块的增益都被夹到同一个值，滑块的这一段完全不起作用。
      * 下限只保留 0，真正的静音必须能被表达。
      */
-    const effectiveGain = Math.min(4, Math.max(0, this.currentVolume * this.volumeBoost * trackGain))
+    const effectiveGain = Math.min(
+      4,
+      Math.max(0, this.currentVolume * this.volumeBoost * trackGain)
+    ) * this.fadeEnv
     if (isWebAudioMode()) {
       webAudioOutputEngine.setVolume(effectiveGain)
       // 音量变化时同步给 DSP，使低音量高低频补偿实时跟随
@@ -322,6 +509,17 @@ class AudioEngine {
     await api.setPlaybackRate?.(rate).catch((err) => {
       console.error('[AudioEngine] setPlaybackRate failed:', err)
     })
+    // 回读校验：原生变速是「按当前媒体位置重新装载解码器」，一旦这条链路出问题
+    // （装载失败、位置换算错误），界面仍显示 1.0x 而实际在别的倍速上播。
+    // 把它显式打出来，避免下次又只能靠「听着不对」来定位。
+    try {
+      const applied = await api.getPlaybackRate?.()
+      if (typeof applied === 'number' && Math.abs(applied - rate) > 0.01) {
+        console.warn(`[AudioEngine] 倍速未生效：请求 ${rate}x，实际 ${applied}x`)
+      }
+    } catch {
+      // 回读失败不影响播放
+    }
   }
 
   /**
@@ -626,7 +824,11 @@ class AudioEngine {
   // ====== 低频增压控制 ======
 
   /** WASAPI 模式下缓存的低频增压用户参数 */
-  private _wasapiVbParams: VirtualBassParams = { enabled: false, strength: 3, followSystemVolume: true }
+  private _wasapiVbParams: VirtualBassParams = {
+    enabled: false,
+    strength: 3,
+    followSystemVolume: true
+  }
   /** WASAPI 模式下缓存的系统音量（0..1）；null = 尚未获取到，按满音量 */
   private _wasapiVbSystemVolume: number | null = null
 
@@ -761,7 +963,18 @@ class AudioEngine {
     if (isWebAudioMode()) {
       return webAudioOutputEngine.loadNextFromArrayBuffer(buffer)
     }
-    return false
+    // WASAPI：只为分析解码（BPM / 调性 / 内容起点），播放由原生引擎按路径自己解码
+    if (this.wasapiCrossfading) return false
+    const ctx = this.ensureAnalysisContext()
+    if (!ctx) return false
+    try {
+      this.wasapiNextBuffer = await ctx.decodeAudioData(buffer)
+      return this.wasapiNextBuffer != null
+    } catch (err) {
+      console.error('[AudioEngine] 下一曲分析解码失败:', err)
+      this.wasapiNextBuffer = null
+      return false
+    }
   }
 
   /**
@@ -779,8 +992,8 @@ class AudioEngine {
    * 已解码的下一曲 AudioBuffer（供 head 特征分析）；无预加载时返回 null
    */
   public get nextAudioBuffer(): AudioBuffer | null {
-    if (!isWebAudioMode()) return null
-    return webAudioOutputEngine.nextAudioBuffer
+    if (isWebAudioMode()) return webAudioOutputEngine.nextAudioBuffer
+    return this.wasapiNextBuffer
   }
 
   /**
@@ -796,8 +1009,13 @@ class AudioEngine {
    * 用变速处理后的缓冲替换预解码的下一曲（Automix BPM 对齐变速用）
    */
   public setNextAudioBuffer(buf: AudioBuffer): void {
-    if (!isWebAudioMode()) return
-    webAudioOutputEngine.setNextAudioBuffer(buf)
+    if (isWebAudioMode()) {
+      webAudioOutputEngine.setNextAudioBuffer(buf)
+      return
+    }
+    // WASAPI：仅替换分析用缓冲。原生播放不会用到这里的数据
+    // （原生变速是解码期重采样，整曲恒定；过渡期的 WSOLA 预拉伸在原生路径不生效）。
+    this.wasapiNextBuffer = buf
   }
 
   /** 当前曲目时长（毫秒）；无已加载曲目返回 0（供过渡调度在元数据缺失时兜底） */
@@ -820,6 +1038,14 @@ class AudioEngine {
     startDelayMs: number = 0,
     options: CrossfadeOptions = {}
   ): boolean {
+    // 智能过渡使用引擎内部的双路淡变曲线，主音量包络必须回到满值：
+    // 否则上一次暂停/切歌残留的淡出系数会把整段交叉淡化压到听不见。
+    this.fadeGeneration++
+    if (this.fadeEnv < 1) {
+      this.fadeEnv = 1
+      void this.applyEffectiveVolume()
+    }
+
     if (isWebAudioMode()) {
       return webAudioOutputEngine.beginCrossfade(
         durationMs,
@@ -828,26 +1054,63 @@ class AudioEngine {
         options
       )
     }
-    return false
+
+    // WASAPI：B 路已在 prepareNextTrack 时按起始偏移载入，这里的
+    // nextStartOffsetMs 只影响「歌词落点」的提前量，原生侧无需再传。
+    void nextStartOffsetMs
+    const api = this.getApi()
+    if (!api?.beginCrossfade) return false
+    if (!this.wasapiNextPrepared) return false
+    if (this.wasapiCrossfading) return false
+    this.ensureCrossfadeSubscription()
+    this.wasapiCrossfading = true
+    api
+      .beginCrossfade(
+        Math.max(1, Math.round(durationMs)),
+        Math.max(0, Math.round(startDelayMs)),
+        options.curve !== 'linear',
+        options.bassSwap !== false
+      )
+      .then((res: { success?: boolean; error?: string }) => {
+        if (res?.success === false) {
+          // 下发失败（引擎未建会话等）：立即退回，让控制器走常规切歌
+          this.wasapiCrossfading = false
+          this.wasapiNextPrepared = false
+          console.warn('[AudioEngine] 启动交叉淡化失败:', res.error)
+        }
+      })
+      .catch((err: unknown) => {
+        this.wasapiCrossfading = false
+        this.wasapiNextPrepared = false
+        console.warn('[AudioEngine] 启动交叉淡化异常:', err)
+      })
+    return true
   }
 
-  /** 设置交叉淡化完成回调 */
+  /**
+   * 设置交叉淡化完成回调。
+   *
+   * 不做输出模式守卫：控制器只在 PlayerBar 挂载时 init 一次，若当时是 WASAPI 模式，
+   * 带守卫的注册会被直接忽略；之后用户切到 Web Audio 并触发智能过渡时，完成通知
+   * 永远无人接收，player.isTransitioning 会一直卡在 true。WebAudioOutputEngine 是
+   * 模块级单例，回调仅在其交叉淡化收尾时触发，非 Web Audio 模式下注册不会有任何副作用。
+   */
   public setOnCrossfadeComplete(callback: (() => void) | null): void {
-    if (isWebAudioMode()) {
-      webAudioOutputEngine.setOnCrossfadeComplete(callback)
-    }
+    webAudioOutputEngine.setOnCrossfadeComplete(callback)
+    this.crossfadeCompleteCb = callback
+    if (callback) this.ensureCrossfadeSubscription()
   }
 
   /** 是否正在交叉淡化过渡中 */
   public get isCrossfading(): boolean {
     if (isWebAudioMode()) return webAudioOutputEngine.isCrossfading
-    return false
+    return this.wasapiCrossfading
   }
 
   /** 是否已有解码好的下一曲 */
   public get hasNextBuffer(): boolean {
     if (isWebAudioMode()) return webAudioOutputEngine.hasNextBuffer
-    return false
+    return this.wasapiNextPrepared
   }
 
   /**

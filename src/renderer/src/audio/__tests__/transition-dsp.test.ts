@@ -30,8 +30,8 @@ import {
   MIN_TRANSITION_MS,
   MAX_TRANSITION_MS,
   GRID_MIN_CONFIDENCE
-} from '../transition-dsp'
-import type { BeatGrid, MusicKey } from '../transition-dsp'
+} from '../../../../shared/audio/transition-dsp'
+import type { BeatGrid, MusicKey } from '../../../../shared/audio/transition-dsp'
 
 const SR = 44100
 
@@ -247,7 +247,7 @@ describe('智能过渡计划', () => {
     expect(plan.stretchRatio).toBe(1)
   })
 
-  it('节奏轻微差异：对下一曲变速对齐（stretchRatio = 1/比值）', () => {
+  it('节奏轻微差异：对下一曲变速对齐（stretchRatio = 时长倍数，next 更快则 >1）', () => {
     const plan = computeTransitionPlan({
       durationMs: 240000,
       tail: baseTail,
@@ -259,7 +259,8 @@ describe('智能过渡计划', () => {
       userTransitionMs: 3000
     })
     expect(plan.tempoMatch).toBe(true)
-    expect(plan.stretchRatio).toBeCloseTo(1 / 1.25, 5)
+    // current=120, next=150：要变慢到 120，时长倍数必须是 1.25
+    expect(plan.stretchRatio).toBeCloseTo(1.25, 5)
   })
 
   it('节奏差异过大：不强行变速', () => {
@@ -346,7 +347,7 @@ describe('智能过渡计划', () => {
       durationMs: 240000,
       tail: baseTail,
       currentBpm: 120,
-      nextBpm: 150, // 变速比 0.8
+      nextBpm: 150, // 时长倍数 1.25（变慢）
       currentKey: null,
       nextKey: null,
       contentStartSec: 5,

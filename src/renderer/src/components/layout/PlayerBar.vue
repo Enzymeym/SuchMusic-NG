@@ -102,6 +102,8 @@ onMounted(async () => {
 
   // 设置音频播放结束回调
   audioEngine.setOnEndedCallback(() => {
+    // 标记本曲自然结束：随后的自动切歌无需再做旧曲淡出（此时本来就没有声音输出）
+    audioEngine.markTrackEnded()
     // 防御：过渡标志卡住但引擎并未在交叉淡化（过渡被中断但状态未清理）时，
     // 复位过渡状态继续切歌，避免 UI 显示播放中而音频静默的卡死状态。
     // 正常交叉淡化中 sourceA 结束走引擎内部 finalizeCrossfade，不会进此回调
@@ -745,13 +747,22 @@ const lyricsOffsetOptions = [-2.0, -1.0, -0.5, 0, 0.5, 1.0, 2.0].map((offset) =>
 }))
 
 /**
- * 播放速度预设选项
+ * 播放速度预设选项。
+ *
+ * 菜单里必须标出「当前」档位：之前只有 hover 才能看到档位列表，用户无法确认
+ * 当前到底是不是 1.0x，也就没法判断「速度不对」是设置问题还是引擎问题。
  */
-const playbackRateOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((rate) => ({
-  label: rate === 1.0 ? `${rate}x（正常）` : `${rate}x`,
-  key: `playback-rate-${rate}`,
-  rate
-}))
+const playbackRateOptions = computed(() =>
+  [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((rate) => {
+    const current = Math.abs(rate - settingsStore.playback.playbackRate) < 1e-3
+    const base = rate === 1.0 ? '1.0x（正常）' : `${rate}x`
+    return {
+      label: current ? `${base} · 当前` : base,
+      key: `playback-rate-${rate}`,
+      rate
+    }
+  })
+)
 
 /**
  * 生成下拉菜单选项图标（mingcute 字体图标）
@@ -786,7 +797,7 @@ const moreMenuOptions = computed(() => [
     label: '播放速度',
     key: 'playback-rate-header',
     icon: menuIcon('mgc_fast_forward_line'),
-    children: playbackRateOptions
+    children: playbackRateOptions.value
   },
   {
     type: 'divider' as const,
@@ -1612,7 +1623,8 @@ watch(
 .player-bar-root {
   position: relative;
   height: 100%;
-  background-color: #fff;
+  /* 底栏底色：默认即原浅色 #fff / 深色 #18181c，开启全局着色后跟随封面配色 */
+  background-color: var(--tint-surface);
   overflow: hidden;
 }
 
@@ -1627,7 +1639,7 @@ watch(
 }
 
 html[data-theme='dark'] .player-bar-root {
-  background-color: #18181c !important;
+  background-color: var(--tint-surface) !important;
 }
 
 /* 进度条容器：从底栏内容中移出，绝对定位悬浮于底栏顶部 */
@@ -1959,19 +1971,11 @@ html[data-theme='dark'] .progress-wrapper :deep(.n-slider .n-slider-rail) {
   margin-bottom: 8px;
   cursor: pointer;
   transition: all 0.2s;
-  background-color: rgba(0, 0, 0, 0.02);
-}
-
-html[data-theme='dark'] .playlist-item {
-  background-color: rgba(255, 255, 255, 0.04);
+  background-color: var(--tint-overlay);
 }
 
 .playlist-item:hover {
-  background-color: rgba(0, 0, 0, 0.05);
-}
-
-html[data-theme='dark'] .playlist-item:hover {
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--tint-overlay-hover);
 }
 
 .playlist-item.active {

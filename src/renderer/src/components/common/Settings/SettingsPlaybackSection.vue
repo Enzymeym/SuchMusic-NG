@@ -67,7 +67,7 @@ const engineDescription = computed(() => {
     case 'wasapi-shared':
       return 'Windows 音频会话 API（共享）'
     default:
-      return 'Web Audio API（浏览器内置）'
+      return isWindowsPlatform() ? 'Windows 音频会话 API（共享）' : 'Web Audio API（浏览器内置）'
   }
 })
 
@@ -165,6 +165,12 @@ async function refreshDevices() {
  * @param deviceId 目标设备 ID（WASAPI 模式使用）
  */
 async function applyOutputMode(mode: AudioOutputMode, deviceId?: string) {
+  // Windows 端强制 WASAPI：旧调用方（历史设置项 / 外部快捷键）传 webaudio 时
+  // 直接归一到共享模式，避免出现「设置显示 WASAPI、实际却用 Web Audio」的分裂状态。
+  if (mode === 'webaudio' && isWindowsPlatform()) {
+    mode = 'wasapi-shared'
+  }
+
   // Web Audio 模式（跨平台，无需设备初始化）
   if (mode === 'webaudio') {
     modeSwitching.value = true
@@ -225,16 +231,20 @@ async function applyOutputMode(mode: AudioOutputMode, deviceId?: string) {
       // 不将 wasapiAvailable 置为 false — 枚举成功就说明 WASAPI 可用
       // 仅记录本次切换的错误，让用户可以选择其他设备重试
       modeSwitchError.value = result.error || '未知'
-      // 回退到 Web Audio
-      settingsStore.playback.audioOutputMode = 'webaudio'
-      await reapplySoundEffects()
+      // 非 Windows 才回退 Web Audio；Windows 端固定 WASAPI，保留模式并让用户换设备重试
+      if (!isWindowsPlatform()) {
+        settingsStore.playback.audioOutputMode = 'webaudio'
+        await reapplySoundEffects()
+      }
     }
   } catch (err) {
     const msg = cleanRustError(String(err))
     console.warn('[Settings] 模式切换异常:', msg)
     modeSwitchError.value = msg
-    settingsStore.playback.audioOutputMode = 'webaudio'
-    await reapplySoundEffects()
+    if (!isWindowsPlatform()) {
+      settingsStore.playback.audioOutputMode = 'webaudio'
+      await reapplySoundEffects()
+    }
   } finally {
     modeSwitching.value = false
   }
@@ -331,7 +341,7 @@ onBeforeUnmount(() => {
       style="margin-bottom: 12px"
     >
       <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
-        <span>当前会自动使用 Web Audio 播放，不影响正常听歌。</span>
+        <span>Windows 端固定使用 WASAPI，此时播放会失败，请检查设备后再试。</span>
         <span style="font-size: 12px; opacity: 0.8">原因：{{ wasapiUnavailableReason }}</span>
         <n-button size="tiny" :loading="devicesLoading" @click="retryProbeWasapi">
           重新检测
@@ -365,14 +375,19 @@ onBeforeUnmount(() => {
         <div class="setting-label">
           <div class="main-label">音频输出模式</div>
           <div class="sub-label">
-            选择音频输出引擎。
-            <strong>Web Audio</strong> 使用浏览器内置引擎，跨平台兼容；
-            <strong>Windows 音频会话 API</strong> 可提供更低延迟和独占模式，适合 USB DAC
+            <template v-if="showWasapiControls">
+              Windows 端固定使用 <strong>Windows 音频会话 API</strong>（WASAPI），不再提供
+              Web Audio 后端；可切换共享/独占，独占延迟最低、适合 USB DAC
+            </template>
+            <template v-else>
+              当前平台使用 <strong>Web Audio</strong>（浏览器内置引擎）
+            </template>
           </div>
         </div>
         <div class="output-mode-controls">
           <n-button-group>
             <n-button
+              v-if="!showWasapiControls"
               :type="selectedBaseMode === 'webaudio' ? 'primary' : 'default'"
               :loading="modeSwitching && selectedBaseMode !== 'webaudio'"
               @click="selectedBaseMode = 'webaudio'"

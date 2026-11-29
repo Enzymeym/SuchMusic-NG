@@ -914,6 +914,8 @@ onMounted(() => {
 .sd-album-tracks {
   max-height: 56vh;
   overflow-y: auto;
+  /* 预留滚动条占位：粗细固定，出现/消失时内容不横移 */
+  scrollbar-gutter: stable;
   margin: -6px -4px;
 }
 

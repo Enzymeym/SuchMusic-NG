@@ -33,7 +33,7 @@
         <!-- 无可用插件 -->
         <div v-if="!playlistPlugins.length" class="state-block">
           <p>未加载支持歌单的音源插件</p>
-          <p class="hint">请在「设置 → 音源插件」中加载支持歌单能力的澜音 v2 插件</p>
+          <p class="hint">请在「设置 → 音源插件」中加载支持歌单能力的澜音（Ceru v2 / v3）插件</p>
         </div>
 
         <template v-else>

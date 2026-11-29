@@ -78,7 +78,7 @@ export function registerPluginV2Handlers(): void {
         const plugin = await getV2Registry().install(filePath)
         return { success: true, kind: 'v2', plugin: toSerializable(plugin) }
       }
-      if (kind === 'lx' || kind === 'ceru') {
+      if (kind === 'lx' || kind === 'ceru' || kind === 'ceru3' || kind === 'musicfree') {
         const info = await sourceRegistry.loadFromFile(filePath)
         return { success: true, kind, info: toSerializable(info) }
       }
@@ -128,20 +128,27 @@ export function registerPluginV2Handlers(): void {
   ipcMain.handle('plugin:get-settings', async (_event, pluginId: string) => {
     try {
       const res = getV2Registry().getSettings(pluginId)
-      return { success: true, schema: toSerializable(res.schema), values: toSerializable(res.values) }
+      return {
+        success: true,
+        schema: toSerializable(res.schema),
+        values: toSerializable(res.values)
+      }
     } catch (err: any) {
       return { success: false, error: err.message, schema: [], values: {} }
     }
   })
 
-  ipcMain.handle('plugin:set-setting', async (_event, pluginId: string, key: string, value: unknown) => {
-    try {
-      const values = await getV2Registry().setSetting(pluginId, key, value)
-      return { success: true, values: toSerializable(values) }
-    } catch (err: any) {
-      return { success: false, error: err.message }
+  ipcMain.handle(
+    'plugin:set-setting',
+    async (_event, pluginId: string, key: string, value: unknown) => {
+      try {
+        const values = await getV2Registry().setSetting(pluginId, key, value)
+        return { success: true, values: toSerializable(values) }
+      } catch (err: any) {
+        return { success: false, error: err.message }
+      }
     }
-  })
+  )
 
   // ========== 日志 ==========
   ipcMain.handle('plugin:logs', async (_event, pluginId: string, limit?: number) => {

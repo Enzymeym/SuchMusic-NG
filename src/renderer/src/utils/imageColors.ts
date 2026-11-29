@@ -1,5 +1,5 @@
 // 提取图片主色与中性色的工具函数（纯前端实现）
-import { hexToRgb, rgbToHex } from './color'
+import { hexToRgb, hexToRgba, mixHexColor, rgbToHex } from './color'
 
 /**
  * 图片颜色调色板接口
@@ -84,7 +84,7 @@ function clampSampleSize(
  * @param b - 蓝色通道值（0-255）
  * @returns 返回包含 h（色相）、s（饱和度）、l（亮度）的对象
  */
-const rgbToHsl = (r: number, g: number, b: number) => {
+export const rgbToHsl = (r: number, g: number, b: number) => {
   r /= 255
   g /= 255
   b /= 255
@@ -121,7 +121,7 @@ const rgbToHsl = (r: number, g: number, b: number) => {
  * @param l - 亮度（0-1）
  * @returns 返回包含 r、g、b 的对象（0-255）
  */
-const hslToRgb = (h: number, s: number, l: number) => {
+export const hslToRgb = (h: number, s: number, l: number) => {
   let r: number, g: number, b: number
 
   if (s === 0) {
@@ -628,3 +628,181 @@ export const extractImageColorsCached = async (
   return palette
 }
 
+
+// ====== 按钮前景/背景色（WCAG 对比度） ======
+
+/** 按钮配色（由封面主色派生，保证文字可读） */
+export interface AccentButtonPalette {
+  /** 实心背景色 */
+  bg: string
+  /** hover 背景色 */
+  hover: string
+  /** pressed 背景色 */
+  pressed: string
+  /** 前景文字色（白 / 近黑，取对比度高者） */
+  text: string
+  /** 描边色（同色相，低透明度） */
+  border: string
+  /** 投影色（同色相，低透明度） */
+  shadow: string
+  /** bg 与 text 的实际对比度（>= 4.5 视为可读） */
+  contrastRatio: number
+  /** 是否对原始色做了修正（近灰 / 过亮过暗封面） */
+  adjusted: boolean
+}
+
+/** 默认主色：取色失败 / 封面为默认图时的兜底 */
+const FALLBACK_ACCENT = '#2080f0'
+/** WCAG AA 正文对比度要求（大号按钮文字按 AA 大文本可放宽到 3，这里统一按 4.5 更稳） */
+const DEFAULT_TARGET_CONTRAST = 4.5
+
+/** 单通道 sRGB → 线性光 */
+const toLinear = (channel: number): number => {
+  const v = channel / 255
+  return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+}
+
+/**
+ * 相对亮度（WCAG 2.x 定义，0=纯黑 1=纯白）
+ * @param hex - hex 颜色
+ */
+export const getRelativeLuminance = (hex: string): number => {
+  const rgb = hexToRgb(hex)
+  if (!rgb) return 0
+  return 0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b)
+}
+
+/**
+ * 两色对比度（1~21）
+ * @param a - hex 颜色 A
+ * @param b - hex 颜色 B
+ */
+export const getContrastRatio = (a: string, b: string): number => {
+  const la = getRelativeLuminance(a)
+  const lb = getRelativeLuminance(b)
+  const lighter = Math.max(la, lb)
+  const darker = Math.min(la, lb)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+/** 与白/近黑中对比度更高的那个文字色 */
+const pickTextColor = (bg: string): { text: string; ratio: number } => {
+  const white = getContrastRatio(bg, '#ffffff')
+  const black = getContrastRatio(bg, '#111111')
+  return white >= black ? { text: '#ffffff', ratio: white } : { text: '#111111', ratio: black }
+}
+
+/** 以固定色相在亮度轴上二分，找到恰好满足对比度的亮度 */
+const solveLightness = (
+  h: number,
+  s: number,
+  from: number,
+  to: number,
+  text: string,
+  target: number
+): number | null => {
+  const low = Math.min(from, to)
+  const high = Math.max(from, to)
+  const hexAt = (light: number): string => {
+    const c = hslToRgb(h, s, light)
+    return rgbToHex(c.r, c.g, c.b)
+  }
+  const okLo = getContrastRatio(hexAt(low), text) >= target
+  const okHi = getContrastRatio(hexAt(high), text) >= target
+  // 两端都不满足：该方向上无解
+  if (!okLo && !okHi) return null
+
+  let lo = low
+  let hi = high
+  // 二分逼近「刚好满足」的边界，保留满足侧的端点
+  for (let i = 0; i < 18; i++) {
+    const mid = (lo + hi) / 2
+    const rgb = hslToRgb(h, s, mid)
+    const ratio = getContrastRatio(rgbToHex(rgb.r, rgb.g, rgb.b), text)
+    const midOk = ratio >= target
+    if (midOk === okLo) lo = mid
+    else hi = mid
+  }
+  // 返回满足侧：okLo 时 lo 侧满足，反之 hi 侧满足
+  return okLo ? lo : hi
+}
+
+/**
+ * 由封面主色派生按钮配色：保持色相，只沿亮度轴修正到「文字可读」。
+ *
+ * 规则：
+ * 1. 近灰主色（s < 0.18）先与兜底蓝混合并提饱和度，否则按钮会像脏灰色块；
+ * 2. 同时求解「压暗配白字」与「提亮配黑字」两个方向，取改动最小的那个（保住封面主色的观感）；
+ * 3. hover / pressed 在 bg 上做 ±5% 亮度微调并二次校验，破坏对比度时退回 bg。
+ *
+ * @param baseHex - 封面主色（hex）
+ * @param options.targetContrast - 目标对比度，默认 4.5
+ * @param options.fallbackColor - 兜底主色
+ */
+export const ensureReadableAccent = (
+  baseHex: string,
+  options?: { targetContrast?: number; fallbackColor?: string }
+): AccentButtonPalette => {
+  const target = options?.targetContrast ?? DEFAULT_TARGET_CONTRAST
+  const fallback = options?.fallbackColor ?? FALLBACK_ACCENT
+  const rgb = hexToRgb(baseHex) || hexToRgb(fallback) || { r: 32, g: 128, b: 240 }
+
+  let { h, s, l } = rgbToHsl(rgb.r, rgb.g, rgb.b)
+  let adjusted = false
+
+  // 1. 近灰 → 借兜底色补上色相辨识度
+  if (s < 0.18) {
+    const fb = hexToRgb(fallback) || { r: 32, g: 128, b: 240 }
+    const mixed = hexToRgb(mixHexColor(rgbToHex(rgb.r, rgb.g, rgb.b), fallback, 0.65))
+    const base = mixed || fb
+    const hsl = rgbToHsl(base.r, base.g, base.b)
+    h = hsl.h
+    s = Math.max(0.35, hsl.s)
+    l = hsl.l
+    adjusted = true
+  }
+
+  const toHex = (hue: number, sat: number, light: number): string => {
+    const c = hslToRgb(hue, Math.min(1, Math.max(0, sat)), Math.min(1, Math.max(0, light)))
+    return rgbToHex(c.r, c.g, c.b)
+  }
+
+  // 2. 两个方向各自求解，取改动最小者
+  const darkenL = solveLightness(h, s, l, Math.max(0, l - 0.55), '#ffffff', target)
+  const lightenL = solveLightness(h, s, l, Math.min(1, l + 0.55), '#111111', target)
+
+  let bg = toHex(h, s, l)
+  if (darkenL !== null || lightenL !== null) {
+    const costDark = darkenL !== null ? Math.abs(darkenL - l) : Infinity
+    const costLight = lightenL !== null ? Math.abs(lightenL - l) : Infinity
+    const chosenL = costDark <= costLight ? darkenL! : lightenL!
+    if (Math.abs(chosenL - l) > 0.01) adjusted = true
+    // 提亮到很浅时，适当补饱和度，避免变成灰粉
+    const finalS = chosenL > 0.62 ? Math.min(1, Math.max(s, 0.45)) : s
+    bg = toHex(h, finalS, chosenL)
+  }
+
+  const { text, ratio } = pickTextColor(bg)
+
+  // 3. hover / pressed：亮度微调后二次校验
+  const bgLightness = rgbToHsl(
+    (hexToRgb(bg) as { r: number; g: number; b: number }).r,
+    (hexToRgb(bg) as { r: number; g: number; b: number }).g,
+    (hexToRgb(bg) as { r: number; g: number; b: number }).b
+  ).l
+  const hoverCandidate = toHex(h, s, Math.min(1, bgLightness + (text === '#ffffff' ? 0.06 : -0.06)))
+  const pressedCandidate = toHex(h, s, Math.min(1, bgLightness + (text === '#ffffff' ? -0.05 : 0.05)))
+  const hover = getContrastRatio(hoverCandidate, text) >= target - 0.2 ? hoverCandidate : bg
+  const pressed = getContrastRatio(pressedCandidate, text) >= target - 0.2 ? pressedCandidate : bg
+
+  return {
+    bg,
+    hover,
+    pressed,
+    text,
+    border: hexToRgba(bg, 0.55),
+    shadow: hexToRgba(bg, 0.38),
+    contrastRatio: Math.round(ratio * 100) / 100,
+    adjusted
+  }
+}
