@@ -34,6 +34,7 @@ import { usePlayerVolume } from './PlayerPage/usePlayerVolume'
 import { usePlayerTheme } from './PlayerPage/usePlayerTheme'
 import { usePlayerLyrics } from './PlayerPage/usePlayerLyrics'
 import { useWindowActive } from '../../composables/useWindowActive'
+import { resolveQualityLabel } from '../../utils/quality'
 
 // 初始化各模块
 const player = usePlayerStore()
@@ -227,6 +228,25 @@ const {
 const emit = defineEmits<{
   (e: 'open-playlist'): void
 }>()
+
+/**
+ * 当前曲目实际音质徽章文案（不可判定时为空，不显示）。
+ * 优先用播放对象携带的元数据；旧队列 / 历史记录快照缺少字段时，
+ * 本地曲目再回查曲库最新元数据，避免展示与本曲无关的写死标签。
+ */
+const currentQuality = computed(() => {
+  const song = player.currentSong
+  if (!song) return ''
+  const direct = resolveQualityLabel(song)
+  if (direct) return direct
+  if (song.source !== 'local' && !song.filePath) return ''
+  const local = localMusicStore.songs.find(
+    (s) =>
+      (!!song.filePath && s.filePath === song.filePath) ||
+      (song.source === 'local' && song.id != null && String(s.id) === String(song.id))
+  )
+  return local ? resolveQualityLabel(local) : ''
+})
 
 /**
  * 交叉淡入淡出仅在智能过渡过程中使用，其他切歌场景使用默认缩放淡化
@@ -647,9 +667,9 @@ watch(
 
                 <div class="info-wrapper">
                   <div class="song-title">{{ player.currentSong?.title || '未选择歌曲' }}</div>
-                  <div class="tags-row">
-                    <span class="tag-badge">Hi-Res</span>
-                    <span class="tag-badge">LRC</span>
+                  <div v-if="currentQuality || hasLyrics" class="tags-row">
+                    <span v-if="currentQuality" class="tag-badge">{{ currentQuality }}</span>
+                    <span v-if="hasLyrics" class="tag-badge">LRC</span>
                   </div>
                   <div class="artist-row">
                     <n-icon size="16"><i class="mgc_user_3_line"></i></n-icon>

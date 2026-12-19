@@ -68,7 +68,7 @@ import { NButton, NIcon, NSwitch, useMessage } from 'naive-ui'
 import SongList from '../components/common/SongList.vue'
 import { useLocalMusicStore, type LocalSong } from '../stores/localMusicStore'
 import { usePlayerStore, type PlayerSong } from '../stores/playerStore'
-import { formatTechSpec } from '../utils/quality'
+import { formatTechSpec, pickAudioQualityFields } from '../utils/quality'
 
 // keep-alive 依赖组件 name，必须显式声明
 defineOptions({ name: 'folder-detail' })
@@ -148,7 +148,8 @@ function toPlayerSong(song: LocalSong): PlayerSong {
     filePath: song.filePath,
     lyrics: localMusicStore.getLyrics(song) || undefined,
     source: 'local',
-    sourceSongId: song.id
+    sourceSongId: song.id,
+    ...pickAudioQualityFields(song)
   } as PlayerSong
 }
 

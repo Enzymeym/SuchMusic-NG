@@ -11,6 +11,9 @@
  */
 
 // napi-rs 自动将 Rust snake_case 字段转成 camelCase，可选字段在缺省时会被省略
+
+import { repairMojibakeOptional } from '../utils/textEncoding'
+
 export interface NativePicture {
   mimeType?: string
   description?: string
@@ -131,15 +134,21 @@ export function loadTagReaderFromPath(nativePath: string | undefined): NativeTag
 export function normalizeTags(info: NativeTagInfo | null): NativeTags | null {
   if (!info) return null
 
-  const trimStr = (v: unknown): string | undefined =>
-    typeof v === 'string' ? v.trim() || undefined : undefined
+  const trimStr = (raw: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined
+    const repaired = repairMojibakeOptional(raw.trim())
+    return repaired || undefined
+  }
 
   let artists: string[] | undefined
   if (Array.isArray(info.artists) && info.artists.some((a) => typeof a === 'string' && a.trim())) {
-    artists = info.artists.map((a) => String(a || '').trim()).filter((a) => a.length > 0)
+    artists = info.artists
+      .map((a) => repairMojibakeOptional(String(a || '').trim())?.trim())
+      .filter((a): a is string => !!a && a.length > 0)
   } else if (typeof info.artist === 'string' && info.artist.trim()) {
     // 单一 artist 字符串按 '/' 或 ',' 拆分（music-metadata 风格）
-    artists = info.artist
+    const repairedArtist = repairMojibakeOptional(info.artist.trim()) || ''
+    artists = repairedArtist
       .split(/[/,]/)
       .map((s) => s.trim())
       .filter((s) => s.length > 0)

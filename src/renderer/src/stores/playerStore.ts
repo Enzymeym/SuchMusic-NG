@@ -22,6 +22,13 @@ export interface PlayerSong {
   sourceKey?: string
   /** 插件曲目不透明引用（解析播放地址/歌词时回传） */
   trackRef?: unknown
+  /** 音质徽章文案（LQ / HQ / SQ / Hi-Res），本地曲目由元数据推导、在线曲目来自平台 */
+  quality?: string
+  /** 音频技术参数：用于无 quality 时推导实际音质，供播放页显示 */
+  codec?: string
+  bitrate?: number
+  sampleRate?: number
+  bitsPerSample?: number
   /** 下载/请求播放地址所需的请求头（防盗链、token 等） */
   requestHeaders?: Record<string, string>
 }

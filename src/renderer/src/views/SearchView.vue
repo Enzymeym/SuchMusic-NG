@@ -8,6 +8,7 @@ import type { PlayerSong } from '../stores/playerStore'
 import { useLocalMusicStore } from '../stores/localMusicStore'
 import { useSourcePluginStore } from '../stores/sourcePluginStore'
 import { normalizeSourceKey, resolvePluginUrlDetailed } from '../utils/pluginSource'
+import { pickAudioQualityFields } from '../utils/quality'
 import { useLibrarySearch } from '../composables/useLibrarySearch'
 import { useSearchHistoryStore } from '../stores/searchHistoryStore'
 import { normalizeSearchText } from '../../../shared/library/normalize'
@@ -154,7 +155,8 @@ const handleSongClick = async (song: any) => {
     // 歌词不再常驻响应式 songs，按需取（未命中由 PlayerBar 兜底异步拉取）
     lyrics: localMusicStore.getLyrics(song) || undefined,
     source: 'local',
-    sourceSongId: song.id
+    sourceSongId: song.id,
+    ...pickAudioQualityFields(song)
   }
 
   playerStore.setCurrentSong(songInfo)

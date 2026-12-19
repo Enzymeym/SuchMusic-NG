@@ -157,6 +157,7 @@ import { albumCache } from '../stores/albumCache'
 import SongList from '../components/common/SongList.vue'
 import defaultCover from '@renderer/assets/default-cover.png'
 import { formatDuration } from '../utils/format'
+import { pickAudioQualityFields, type AudioQualityMeta } from '../utils/quality'
 
 /** 预加载桥推导出的网易云类型 */
 type NeteaseSong = Awaited<ReturnType<typeof window.api.netease.artistSongs>>['songs'][number]
@@ -164,7 +165,7 @@ type NeteaseArtistDetail = NonNullable<Awaited<ReturnType<typeof window.api.nete
 type NeteaseArtistAlbum = Awaited<ReturnType<typeof window.api.netease.artistAlbums>>['albums'][number]
 
 /** 统一后的歌曲行（SongList 兼容结构 + 播放所需字段） */
-interface ArtistSongRow {
+interface ArtistSongRow extends AudioQualityMeta {
   id: string | number
   name: string
   ar: { id?: number; name: string }[]
@@ -243,7 +244,8 @@ const localSongs = computed<ArtistSongRow[]>(() => {
       picUrl: song.picUrl || song.al?.picUrl,
       filePath: song.filePath,
       source: 'local',
-      sourceSongId: song.id
+      sourceSongId: song.id,
+      ...pickAudioQualityFields(song)
     })
   })
 
@@ -427,7 +429,8 @@ const toPlayerSong = (song: any): PlayerSong => {
     durationMs: song.dt || 0,
     filePath: song.filePath || '',
     source: isWy ? 'netease' : 'local',
-    sourceSongId: isWy ? song.id : song.sourceSongId ?? song.id
+    sourceSongId: isWy ? song.id : song.sourceSongId ?? song.id,
+    ...pickAudioQualityFields(song)
   }
 }
 

@@ -31,7 +31,7 @@ export function toLocalSong(track: LibraryTrack): LocalSong {
     dt: track.durationMs,
     picUrl: thumb || undefined,
     thumbUrl: thumb || undefined,
-    quality: formatQuality(track.bitrate, track.sampleRate, track.bitsPerSample),
+    quality: formatQuality(track.bitrate, track.sampleRate, track.bitsPerSample, track.codec),
     bitrate: track.bitrate,
     sampleRate: track.sampleRate,
     bitsPerSample: track.bitsPerSample,

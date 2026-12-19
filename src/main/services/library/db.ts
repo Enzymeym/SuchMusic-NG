@@ -13,6 +13,7 @@
 import { existsSync, mkdirSync } from 'fs'
 import { dirname, join } from 'path'
 import { app } from 'electron'
+import { repairMojibake } from '../../utils/textEncoding'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -41,7 +42,7 @@ interface DbConstructor {
   new (filename: string, options?: DbOptions): DbConnection
 }
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 let db: DbConnection | null = null
 let unavailableReason = ''
@@ -143,6 +144,84 @@ const MIGRATIONS: Array<{ version: number; up: (conn: DbConnection) => void }> =
           value TEXT NOT NULL
         );
       `)
+    }
+  },
+  {
+    /**
+     * 修复旧版本已落库的 GBK-as-Latin1 乱码标签。
+     *
+     * 扫描时修好只能覆盖新扫到的曲目；已经入库的曲目在升级后不重扫也应
+     * 正常显示，所以这里就地改写能还原成中文的字段。判定规则与扫描链路
+     * 共用 `repairMojibake`（只认确实能解出汉字的串），重复执行无副作用。
+     */
+    version: 2,
+    up: (conn) => {
+      const rows = conn
+        .prepare(
+          `SELECT id, title, artists, artist_sort, album, album_artist, genre FROM tracks`
+        )
+        .all() as Array<{
+        id: string
+        title: string | null
+        artists: string | null
+        artist_sort: string | null
+        album: string | null
+        album_artist: string | null
+        genre: string | null
+      }>
+      if (rows.length === 0) return
+
+      const update = conn.prepare(
+        `UPDATE tracks
+         SET title = ?, artists = ?, artist_sort = ?, album = ?, album_artist = ?, genre = ?
+         WHERE id = ?`
+      )
+
+      for (const row of rows) {
+        const title = repairMojibake(row.title ?? '')
+        const album = repairMojibake(row.album ?? '')
+        const albumArtist =
+          row.album_artist == null ? null : repairMojibake(row.album_artist)
+        const genre = row.genre == null ? null : repairMojibake(row.genre)
+
+        let artists = row.artists ?? '[]'
+        let artistSort = row.artist_sort ?? ''
+        try {
+          const parsed: unknown = JSON.parse(artists)
+          if (Array.isArray(parsed)) {
+            const original = parsed.map((v) => String(v ?? ''))
+            const repaired = original.map((v) => repairMojibake(v))
+            const artistsChanged = repaired.some((v, i) => v !== original[i])
+            const repairedSort = repairMojibake(artistSort)
+            if (artistsChanged || repairedSort !== artistSort) {
+              artists = JSON.stringify(repaired)
+              artistSort = repairedSort || String(repaired[0] ?? '').trim()
+            }
+          }
+        } catch {
+          // 历史脏数据不是 JSON：保持原样，交给 rowToTrack 的兜底拆分
+        }
+
+        if (
+          title === (row.title ?? '') &&
+          album === (row.album ?? '') &&
+          albumArtist === row.album_artist &&
+          genre === row.genre &&
+          artists === (row.artists ?? '[]') &&
+          artistSort === (row.artist_sort ?? '')
+        ) {
+          continue
+        }
+        update.run(
+          title,
+          artists,
+          artistSort,
+          album,
+          albumArtist,
+          genre,
+          row.id
+        )
+      }
     }
   }
 ]

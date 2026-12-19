@@ -146,6 +146,7 @@ import { usePlayerStore } from '../stores/playerStore'
 import { usePlaylistStore } from '../stores/playlistStore'
 import { useLocalMusicStore, type LocalSong } from '../stores/localMusicStore'
 import { useLibrarySearch } from '../composables/useLibrarySearch'
+import { pickAudioQualityFields } from '../utils/quality'
 
 // 本地音乐歌曲结构，尽量对齐 SongList 组件
 // Use LocalSong from store instead of defining locally, but for compatibility with existing code we can alias it or just use it.
@@ -323,7 +324,8 @@ const playSong = async (song: Song): Promise<void> => {
     lyrics: localMusicStore.getLyrics(song) || undefined,
     // 标记为本地来源，避免误用为在线平台资源
     source: 'local',
-    sourceSongId: song.id
+    sourceSongId: song.id,
+    ...pickAudioQualityFields(song)
   }
 
   // 统一交由 PlayerBar 的 watch 监听 currentSong 变化来处理实际播放

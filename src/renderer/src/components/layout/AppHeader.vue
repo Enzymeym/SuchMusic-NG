@@ -31,6 +31,7 @@ import { usePlaylistStore } from '../../stores/playlistStore'
 import { useLocalMusicStore } from '../../stores/localMusicStore'
 import { useSearchHistoryStore } from '../../stores/searchHistoryStore'
 import { getSearchIndex } from '../../utils/librarySearch'
+import { pickAudioQualityFields } from '../../utils/quality'
 import { normalizeSearchText } from '../../../../shared/library/normalize'
 const router = useRouter()
 const route = useRoute()
@@ -418,7 +419,8 @@ const handleSuggestionClick = (type: string, item: any) => {
       album: item.al?.name,
       filePath: item.filePath,
       source: 'local',
-      sourceSongId: item.id
+      sourceSongId: item.id,
+      ...pickAudioQualityFields(item)
     }
     playerStore.setCurrentSong(song)
     playerStore.recordPlay(song)

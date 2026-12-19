@@ -313,6 +313,7 @@ import { useSettingsStore } from '../../stores/settingsStore'
 import { useDownloadMusic } from '../../composables/useDownloadMusic'
 import defaultCover from '../../assets/default-cover.png'
 import { formatDuration } from '../../utils/format'
+import { pickAudioQualityFields } from '../../utils/quality'
 
 /** 大列表阈值：超过该数量启用视口外渲染跳过与动画禁用，避免整库全量渲染/动画开销 */
 const LARGE_LIST_THRESHOLD = 120
@@ -814,7 +815,14 @@ function toPlayerSong(song: Song): PlayerSong {
     durationMs: song.dt || 0,
     filePath: song.filePath || song.mp3Url,
     source: song.source,
-    sourceSongId: song.sourceSongId ?? song.id
+    sourceSongId: song.sourceSongId ?? song.id,
+    ...pickAudioQualityFields({
+      quality: song.quality,
+      codec: song.codec,
+      bitrate: song.bitrate,
+      sampleRate: song.sampleRate,
+      bitsPerSample: song.bitsPerSample
+    })
   }
   // 音源插件曲目（洛雪 / 澜音 / 内置 QQ 搜索）：透传插件元数据，
   // 保证「下载 / 下一首播放 / 加入歌单」后仍可按插件重新解析播放地址与歌词

@@ -27,6 +27,7 @@ import { usePlayerStore, type PlayerSong, type PlayRecord } from '../stores/play
 import { useLocalMusicStore, type LocalSong } from '../stores/localMusicStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePlaylistStore } from '../stores/playlistStore'
+import { pickAudioQualityFields } from '../utils/quality'
 
 /** 网易云归一化歌曲（由 preload 桥推导，避免重复声明结构） */
 type NeteaseSong = Awaited<ReturnType<typeof window.api.netease.dailySongs>>[number]
@@ -174,7 +175,8 @@ function localToPlayerSong(song: LocalSong): PlayerSong {
     durationMs: song.dt || 0,
     filePath: song.filePath,
     source: 'local',
-    sourceSongId: song.id
+    sourceSongId: song.id,
+    ...pickAudioQualityFields(song)
   }
 }
 

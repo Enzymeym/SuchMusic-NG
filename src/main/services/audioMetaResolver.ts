@@ -14,6 +14,7 @@ import { promises as fs } from 'fs'
 import { readTagsWith, type NativeTagReader, type NativeTags } from './tagReaderCore'
 import { readMetaManually, type ManualMeta } from '../utils/musicMetaReader'
 import { finalizeCoverRaw, isUsableCoverData } from '../utils/imageSniff'
+import { repairMojibakeOptional } from '../utils/textEncoding'
 
 /** 封面来源，用于日志与诊断 */
 export type CoverSource = 'native' | 'music-metadata' | 'manual'
@@ -473,10 +474,12 @@ export async function resolveAudioMeta(
     codec: fields.codec,
     cover: base64Cover,
     coverData: rawCover,
-    title: fields.title,
-    artists: fields.artists,
-    album: fields.album,
-    lyrics,
+    title: repairMojibakeOptional(fields.title),
+    artists: fields.artists
+      .map((a) => repairMojibakeOptional(a) || '')
+      .filter((a) => a.length > 0),
+    album: repairMojibakeOptional(fields.album),
+    lyrics: repairMojibakeOptional(lyrics),
     year: fields.year,
     source: nativeOk ? 'native' : 'js'
   }

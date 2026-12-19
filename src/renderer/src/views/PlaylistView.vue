@@ -178,6 +178,7 @@ import { useLocalMusicStore } from '../stores/localMusicStore'
 import NeteasePlaylistImportModal from '../components/common/NeteasePlaylistImportModal.vue'
 import SourcePlaylistImportModal from '../components/common/SourcePlaylistImportModal.vue'
 import { playlistTrackToPlayerSong, playerSongToPlaylistTrack } from '../utils/playlistTrack'
+import { pickAudioQualityFields } from '../utils/quality'
 import { coverUrl } from '../../../shared/library/channels'
 import { normalizeSearchText } from '../../../shared/library/normalize'
 import type { LibraryFolder } from '../../../shared/library/types'
@@ -322,7 +323,8 @@ async function playFolder(folder: LibraryFolder): Promise<void> {
         filePath: song.filePath,
         lyrics: localMusicStore.getLyrics(song) || undefined,
         source: 'local',
-        sourceSongId: song.id
+        sourceSongId: song.id,
+        ...pickAudioQualityFields(song)
       }) as any
   )
   player.setPlaylist(list)
